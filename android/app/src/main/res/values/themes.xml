@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- SwiftUI-style launch theme that matches the ChimCode palette. -->
+    <!-- Black, blue and white. Draw edge-to-edge and let the web app own the
+         surface; the system bars stay transparent with light icons. -->
     <style name="Theme.ChimCode" parent="Theme.MaterialComponents.NoActionBar">
         <item name="android:windowBackground">@color/chim_bg</item>
-        <item name="android:statusBarColor">@color/chim_bg</item>
-        <item name="android:navigationBarColor">@color/chim_bg</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="colorPrimary">@color/chim_accent</item>
         <item name="colorAccent">@color/chim_accent2</item>
+        <item name="android:colorEdgeEffect">@color/chim_accent</item>
     </style>
 </resources>

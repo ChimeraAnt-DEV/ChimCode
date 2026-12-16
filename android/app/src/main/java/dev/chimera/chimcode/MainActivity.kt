@@ -3,10 +3,14 @@ package dev.chimera.chimcode
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.SharedPreferences
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.view.View
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -16,7 +20,12 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewCompat
 import java.util.Locale
 
 /**
@@ -35,6 +44,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var prefs: SharedPreferences
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var insetCss: String = ""
 
     private val bundledUrl = "file:///android_asset/www/index.html"
 
@@ -43,11 +53,34 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         prefs = getSharedPreferences("chimcode", MODE_PRIVATE)
         setContentView(R.layout.activity_main)
 
+        // Draw behind the system bars so the glass UI reaches the edges, then
+        // feed the real inset sizes into CSS. This is what makes the layout
+        // correct on phones with cutouts and on tablets with gesture bars.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
+
         webView = findViewById(R.id.webview)
         progress = findViewById(R.id.progress)
 
         tts = TextToSpeech(this, this)
         configureWebView()
+        applyInsets()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
 
         findViewById<android.widget.Button>(R.id.menu_button).setOnClickListener {
             showServerMenu()
@@ -55,6 +88,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         // Always start from the bundled app. No setup, no server, no waiting.
         load(bundledUrl)
+    }
+
+    private fun applyInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottom = maxOf(bars.bottom, ime.bottom)
+            insetCss = "document.documentElement.style.setProperty('--safe-top','${bars.top}px');" +
+                "document.documentElement.style.setProperty('--safe-bottom','${bottom}px');" +
+                "document.documentElement.style.setProperty('--safe-left','${bars.left}px');" +
+                "document.documentElement.style.setProperty('--safe-right','${bars.right}px');"
+            webView.evaluateJavascript(insetCss, null)
+            insets
+        }
+        ViewCompat.requestApplyInsets(window.decorView)
     }
 
     // ------------------------------------------------------------ webview
@@ -70,8 +120,36 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         // Let the bundled page call out to a configured server if one is set.
+        settings.allowFileAccess = true
         settings.allowUniversalAccessFromFileURLs = true
         settings.allowFileAccessFromFileURLs = true
+        settings.allowContentAccess = false
+        settings.setSupportZoom(false)
+        settings.builtInZoomControls = false
+        settings.displayZoomControls = false
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(false)
+        webView.setBackgroundColor(Color.BLACK)
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        // The emulator's SwiftShader path is unstable with hardware WebView
+        // layers. Real devices keep hardware rendering.
+        if (Build.FINGERPRINT.contains("generic") || Build.FINGERPRINT.contains("emulator")) {
+            webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        }
+        if (BuildConfig.DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
+        val lowPower = Build.FINGERPRINT.contains("generic") || Build.FINGERPRINT.contains("emulator")
+        val savedServer = (prefs.getString("server_url", "") ?: "").replace("'", "\\'")
+        val bootScript = "window.CHIMCODE_LOW_POWER = " + lowPower + ";" +
+            "window.CHIMCODE_REDUCED_MOTION = " + lowPower + ";" +
+            (if (savedServer.isBlank()) "" else "window.CHIMCODE_SERVER = '" + savedServer + "';")
+        try {
+            WebViewCompat.addDocumentStartJavaScript(webView, bootScript, setOf("*"))
+        } catch (e: Exception) {
+            // Older WebView providers fall back to the onPageFinished shim.
+        }
 
         webView.addJavascriptInterface(ChimVoiceBridge(), "ChimVoice")
         webView.webChromeClient = WebChromeClient()
@@ -79,12 +157,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onPageFinished(view: WebView, url: String) {
                 progress.visibility = View.GONE
                 injectNativeVoice()
+                if (insetCss.isNotEmpty()) webView.evaluateJavascript(insetCss, null)
             }
 
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest
             ): Boolean = false
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // A renderer crash should never take the whole app down.
+                // Recreate the activity and reload the bundled app.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    view.postDelayed({ recreate() }, 350)
+                }
+                return true
+            }
         }
     }
 
@@ -99,6 +187,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
      */
     private fun injectNativeVoice() {
         val server = prefs.getString("server_url", "") ?: ""
+        val lowPower = Build.FINGERPRINT.contains("generic") || Build.FINGERPRINT.contains("emulator")
         val js = """
             (function(){
               if (!window.__chimNativeVoice) {
@@ -113,6 +202,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 };
               }
               var server = ${if (server.isBlank()) "null" else "'" + server + "'"};
+              window.CHIMCODE_LOW_POWER = $lowPower;
+              window.CHIMCODE_REDUCED_MOTION = $lowPower;
               if (window.ChimAPI) { window.ChimAPI.setServer(server); }
             })();
         """.trimIndent()

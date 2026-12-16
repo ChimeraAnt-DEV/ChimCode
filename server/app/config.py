@@ -11,8 +11,15 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DB_PATH = DATA_DIR / "chimcode.db"
 
-# In production this must be provided through the environment.
-SECRET_KEY = os.environ.get("CHIMCODE_SECRET_KEY") or secrets.token_urlsafe(48)
+ENV = os.environ.get("CHIMCODE_ENV", "development").lower()
+IS_PRODUCTION = ENV in ("production", "prod")
+
+# A random secret is convenient for local runs, but sessions would reset on
+# restart and an ephemeral key is not acceptable for a real deployment.
+_SECRET = os.environ.get("CHIMCODE_SECRET_KEY")
+if IS_PRODUCTION and not _SECRET:
+    raise RuntimeError("CHIMCODE_SECRET_KEY must be set when CHIMCODE_ENV=production")
+SECRET_KEY = _SECRET or secrets.token_urlsafe(48)
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = int(os.environ.get("CHIMCODE_JWT_HOURS", "720"))
 

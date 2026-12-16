@@ -2,177 +2,238 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ChimCode — Learn every language, build anything</title>
-  <meta name="description" content="ChimCode teaches you to code in Python, C++, JavaScript and more — all the way to bots, servers and real projects. A premium, animated coding tutor with 700+ achievements." />
-  <meta name="theme-color" content="#0a0a14" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>ChimCode — Learn to code by building</title>
+  <meta name="description" content="ChimCode teaches coding by building. Short concept cards, a live preview, and a tutor that points at the exact line that needs work. Works offline." />
+  <meta name="theme-color" content="#04070d" />
+  <meta name="color-scheme" content="dark" />
   <link rel="icon" href="assets/icon/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="assets/icon/icon-192.png" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div id="bg-fx" class="bg-fx" aria-hidden="true">
+  <div class="bg-fx" aria-hidden="true">
     <span class="orb orb-a"></span>
     <span class="orb orb-b"></span>
     <span class="orb orb-c"></span>
     <div class="grid-overlay"></div>
+    <div class="noise"></div>
   </div>
 
   <div id="toasts" class="toasts" aria-live="polite"></div>
-  <div id="mode-badge" class="mode-badge hidden"></div>
 
-  <!-- Cinematic intro loader -->
+  <!-- Boot -->
   <div id="intro" class="intro">
     <canvas id="intro-canvas"></canvas>
     <div class="intro-core">
       <div class="intro-ring"></div>
       <div class="intro-ring intro-ring-2"></div>
-      <div class="intro-mark" data-icon="robot" data-size="84"></div>
+      <div class="intro-mark" data-icon="robot" data-size="70"></div>
     </div>
     <div class="intro-title">Chim<em>Code</em></div>
-    <div class="intro-sub" id="intro-status">Booting tutor engine…</div>
+    <div class="intro-sub" id="intro-status">Booting the studio…</div>
     <div class="intro-bar"><i id="intro-bar-fill"></i></div>
   </div>
 
-  <!-- Landing / auth -->
-  <main id="gate" class="gate">
+  <!-- Gate -->
+  <main id="gate" class="gate hidden">
     <section class="gate-hero">
       <div class="brand-mark">
         <span class="brand-glyph" aria-hidden="true"></span>
         <span class="brand-name">Chim<em>Code</em></span>
       </div>
-      <h1 class="hero-title">Learn to code.<br /><span class="grad">Then build <em>anything</em>.</span></h1>
+      <p class="eyebrow"><span data-icon="sparkle" data-size="13"></span> A coding school, not a quiz app</p>
+      <h1>Read three ideas.<br /><span class="grad">Then build something real.</span></h1>
       <p class="hero-sub">
-        From your first <code>print()</code> to Python bots, C++ engines and live servers.
-        Mochi, your animated robot tutor, watches every line and shows you exactly what to fix —
-        then helps you write it yourself.
+        Mochi teaches the concept, you write the code, and a live preview shows the result.
+        When something breaks, Mochi points at the line — not the answer.
       </p>
       <ul class="hero-points">
-        <li><span data-icon="robot"></span> A 2D robot that hovers over your mistakes and explains out loud</li>
-        <li><span data-icon="sparkle"></span> Transparent ghost text that shows what to type next</li>
-        <li><span data-icon="trophy"></span> 950+ achievements, profiles, followers and online status</li>
-        <li><span data-icon="book"></span> Earn Books, spend them on cosmetics, effects and Super Days</li>
+        <li><span class="hp-ic" data-icon="play" data-size="16"></span><span><b>Live preview</b> for HTML, CSS and JavaScript. Python prints into a safe console.</span></li>
+        <li><span class="hp-ic" data-icon="compass" data-size="16"></span><span><b>Smart rank</b> that moves on evidence, not time spent.</span></li>
+        <li><span class="hp-ic" data-icon="target" data-size="16"></span><span><b>Hard missions</b> with measurable goals and real rewards.</span></li>
+        <li><span class="hp-ic" data-icon="shield" data-size="16"></span><span><b>Offline first.</b> The Android app works with no network.</span></li>
       </ul>
       <div class="hero-stats">
-        <div><strong id="stat-ach">955</strong><span>achievements</span></div>
-        <div><strong id="stat-langs">11</strong><span>languages</span></div>
-        <div><strong id="stat-lessons">50+</strong><span>lessons</span></div>
+        <div><strong id="stat-ach">877</strong><span>achievements</span></div>
+        <div><strong id="stat-langs">16</strong><span>languages</span></div>
+        <div><strong id="stat-lessons">95</strong><span>lessons</span></div>
       </div>
     </section>
 
     <section class="gate-card glass">
-      <div id="bot-stage-gate" class="bot-stage bot-stage--sm"></div>
-      <div class="tabs">
-        <button class="tab active" data-tab="register">Create account</button>
-        <button class="tab" data-tab="login">Log in</button>
+      <div id="gate-mochi" class="mochi-stage sm"></div>
+      <div class="gate-card-head">
+        <h2 id="gate-title">Create your account</h2>
+        <p id="gate-sub">Local-first. Your account lives on this device unless you connect a cloud.</p>
+      </div>
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-tab="register" type="button">Create account</button>
+        <button class="auth-tab" data-tab="login" type="button">Sign in</button>
       </div>
 
       <form id="form-register" class="auth-form">
-        <label>Username
+        <label class="field"><span>Username</span>
           <input name="username" autocomplete="username" required minlength="3" maxlength="20" placeholder="ada_lovelace" />
         </label>
-        <label>Email <span class="optional">(optional)</span>
+        <label class="field"><span>Email <small>(optional)</small></span>
           <input name="email" type="email" autocomplete="email" placeholder="you@example.com" />
         </label>
-        <label>Password
-          <input name="password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" />
+        <label class="field"><span>Password</span>
+          <span class="password-wrap">
+            <input id="reg-password" name="password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" />
+            <button type="button" class="pw-toggle" data-toggle-password="reg-password" aria-label="Show password"><span data-icon="eye" data-size="17"></span></button>
+          </span>
+          <span class="pw-meter" id="pw-meter"><i></i></span>
+          <small class="pw-hint" id="pw-hint">Use a phrase you can remember.</small>
         </label>
-        <button class="btn btn-primary btn-block" type="submit">Start learning free</button>
-        <p id="gate-fineprint" class="fineprint">Everything saves on this device. No server, no sign-up fees, no internet required.</p>
+        <button class="btn btn-primary btn-block" type="submit">Start building</button>
+        <p class="fineprint">Passwords are hashed with PBKDF2-SHA256 on this device. No email required.</p>
       </form>
 
       <form id="form-login" class="auth-form hidden">
-        <label>Username
-          <input name="username" autocomplete="username" required placeholder="ada_lovelace" />
+        <label class="field"><span>Username</span>
+          <input id="login-username" name="username" autocomplete="username" required placeholder="ada_lovelace" />
         </label>
-        <label>Password
-          <input name="password" type="password" autocomplete="current-password" required placeholder="••••••••" />
+        <label class="field"><span>Password</span>
+          <span class="password-wrap">
+            <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="Your password" />
+            <button type="button" class="pw-toggle" data-toggle-password="login-password" aria-label="Show password"><span data-icon="eye" data-size="17"></span></button>
+          </span>
         </label>
         <button class="btn btn-primary btn-block" type="submit">Enter ChimCode</button>
       </form>
+
+      <div id="account-switcher" class="account-switcher hidden"></div>
       <p id="gate-error" class="form-error" role="alert"></p>
+      <button id="gate-cloud" class="btn btn-ghost btn-block" type="button"><span data-icon="cloud" data-size="15"></span> Connect a cloud instance</button>
+      <p class="fineprint" id="gate-fineprint">Everything saves on this device. No server, no sign-up fees, no internet required.</p>
     </section>
   </main>
 
-  <!-- Onboarding -->
-  <main id="onboarding" class="onboarding hidden">
-    <div class="onboard-head">
+  <!-- Setup -->
+  <main id="setup" class="setup hidden">
+    <header class="setup-head">
       <div class="brand-mark small"><span class="brand-glyph" aria-hidden="true"></span><span class="brand-name">Chim<em>Code</em></span></div>
-      <div class="progress-track"><div id="onboard-progress" class="progress-fill"></div></div>
-    </div>
-    <div class="onboard-body">
-      <div id="bot-stage-onboard" class="bot-stage bot-stage--md"></div>
-      <div class="onboard-content">
-        <p id="onboard-kicker" class="kicker">Question 1</p>
-        <h2 id="onboard-question">What do you want to build?</h2>
-        <p id="onboard-helper" class="onboard-helper"></p>
-        <div id="onboard-options" class="onboard-options"></div>
-        <div class="onboard-actions">
-          <button id="onboard-back" class="btn btn-ghost" type="button">Back</button>
-          <button id="onboard-next" class="btn btn-primary" type="button" disabled>Continue</button>
+      <div class="setup-progress"><i id="setup-progress"></i></div>
+    </header>
+    <div class="setup-body">
+      <div class="setup-side">
+        <div id="setup-mochi" class="mochi-stage md"></div>
+        <div class="setup-side-note">
+          <span data-icon="shield" data-size="15"></span>
+          <p>No placement test pressure. This only picks your starting point.</p>
         </div>
       </div>
+      <section class="setup-card glass">
+        <p class="eyebrow" id="setup-kicker">Step 1 of 5</p>
+        <h1 id="setup-title">What do you want to build?</h1>
+        <p id="setup-sub" class="page-sub"></p>
+        <div id="setup-content" class="setup-content"></div>
+        <div class="setup-actions">
+          <button id="setup-back" class="btn btn-ghost" type="button">Back</button>
+          <span class="spacer"></span>
+          <button id="setup-skip" class="btn btn-ghost hidden" type="button">Skip placement</button>
+          <button id="setup-next" class="btn btn-primary" type="button" disabled>Continue</button>
+        </div>
+      </section>
     </div>
   </main>
 
-  <!-- App shell -->
-  <div id="app" class="app hidden">
-    <header class="topbar glass">
-      <button id="nav-toggle" class="icon-btn nav-toggle" aria-label="Menu" data-icon="layers" data-size="18"></button>
-      <div class="brand-mark small"><span class="brand-glyph" aria-hidden="true"></span><span class="brand-name">Chim<em>Code</em></span></div>
-      <nav id="topnav" class="topnav">
-        <button class="nav-link" data-route="learn">Learn</button>
-        <button class="nav-link" data-route="community">Community</button>
-        <button class="nav-link" data-route="achievements">Achievements</button>
-        <button class="nav-link" data-route="shop">Shop</button>
-        <button class="nav-link" data-route="profile">Profile</button>
+  <!-- App -->
+  <div id="app" class="shell hidden">
+    <aside class="sidebar glass">
+      <div class="brand-mark">
+        <span class="brand-glyph" aria-hidden="true"></span>
+        <span class="brand-name">Chim<em>Code</em></span>
+      </div>
+      <nav class="side-nav" aria-label="Main">
+        <button class="nav-link" data-route="home"><span data-icon="home" data-size="18"></span><span>Home</span></button>
+        <button class="nav-link" data-route="learn"><span data-icon="cap" data-size="18"></span><span>Learn</span></button>
+        <button class="nav-link" data-route="missions"><span data-icon="target" data-size="18"></span><span>Missions</span></button>
+        <button class="nav-link" data-route="achievements"><span data-icon="trophy" data-size="18"></span><span>Achievements</span></button>
+        <button class="nav-link" data-route="shop"><span data-icon="bag" data-size="18"></span><span>Shop</span></button>
+        <button class="nav-link" data-route="community"><span data-icon="users" data-size="18"></span><span>Community</span></button>
+        <button class="nav-link" data-route="profile"><span data-icon="user" data-size="18"></span><span>Profile</span></button>
+        <button class="nav-link" data-route="cloud"><span data-icon="cloud" data-size="18"></span><span>Cloud</span></button>
       </nav>
-      <div class="topbar-right">
-        <div class="pill pill-books" title="Books — spend on cosmetics and Super Days"><span class="pill-ic" data-icon="book"></span><b id="hud-books">0</b></div>
-        <div class="pill pill-xp" title="Experience"><span class="pill-ic" data-icon="bolt"></span><b id="hud-xp">0</b></div>
-        <div class="pill pill-streak" title="Daily streak"><span class="pill-ic" data-icon="flame"></span><b id="hud-streak">0</b></div>
-        <button id="super-badge" class="super-badge hidden" title="Super Day active"><span class="pill-ic" data-icon="star"></span>Super Day</button>
-        <button id="hud-avatar" class="hud-avatar" data-route="profile" aria-label="Your profile"></button>
+      <div class="side-rank" id="side-rank"></div>
+      <div class="side-foot">
+        <button id="mode-badge" class="mode-badge" type="button"></button>
+        <span class="side-version">ChimCode 2.0</span>
       </div>
-    </header>
+    </aside>
 
-    <main id="view" class="view"></main>
-  </div>
-
-  <!-- Bot companion dock -->
-  <div id="bot-dock" class="bot-dock hidden">
-    <button id="bot-toggle" class="bot-toggle" aria-label="Talk to Mochi"><span data-icon="robot" data-size="30"></span></button>
-    <div id="bot-panel" class="bot-panel glass hidden">
-      <div class="bot-panel-head">
-        <div id="bot-stage-dock" class="bot-stage bot-stage--sm"></div>
-        <div>
-          <strong>Mochi</strong>
-          <p id="bot-status" class="bot-status">Your coding companion</p>
+    <div class="main">
+      <header class="topbar glass">
+        <button id="nav-toggle" class="icon-btn nav-toggle" aria-label="Menu"><span data-icon="menu" data-size="19"></span></button>
+        <div class="page-title">
+          <p id="page-kicker">Overview</p>
+          <h1 id="page-title">Dashboard</h1>
         </div>
-        <button id="bot-speak-toggle" class="icon-btn" title="Toggle voice" data-icon="eye" data-size="18"></button>
-      </div>
-      <div id="bot-messages" class="bot-messages"></div>
-      <form id="bot-form" class="bot-form">
-        <input id="bot-input" placeholder="Ask Mochi anything about your code…" autocomplete="off" />
-        <button class="btn btn-primary" type="submit">Ask</button>
-      </form>
+        <div class="hud">
+          <div class="widget-pill" title="Books"><span data-icon="book" data-size="15"></span><b id="hud-books">0</b></div>
+          <div class="widget-pill" title="Experience"><span data-icon="bolt" data-size="15"></span><b id="hud-xp">0</b></div>
+          <div class="widget-pill" title="Daily streak"><span data-icon="flame" data-size="15"></span><b id="hud-streak">0</b></div>
+          <button id="hud-rank" class="hud-rank" type="button" aria-label="Rank"></button>
+          <button id="hud-avatar" class="hud-avatar" type="button" aria-label="Your profile"></button>
+        </div>
+      </header>
+
+      <main id="view" class="view"></main>
+
+      <nav class="bottom-nav glass" aria-label="Main">
+        <button class="bottom-link" data-route="home"><span data-icon="home" data-size="20"></span><span>Home</span></button>
+        <button class="bottom-link" data-route="learn"><span data-icon="cap" data-size="20"></span><span>Learn</span></button>
+        <button class="bottom-link" data-route="missions"><span data-icon="target" data-size="20"></span><span>Missions</span></button>
+        <button class="bottom-link" data-route="achievements"><span data-icon="trophy" data-size="20"></span><span>Awards</span></button>
+        <button class="bottom-link" data-route="profile"><span data-icon="user" data-size="20"></span><span>You</span></button>
+      </nav>
     </div>
   </div>
 
+  <!-- Mochi dock -->
+  <div id="bot-dock" class="bot-dock hidden">
+    <button id="bot-toggle" class="bot-fab" aria-label="Talk to Mochi">
+      <span class="bot-fab-ic" data-icon="robot" data-size="26"></span>
+      <span class="bot-fab-dot"></span>
+    </button>
+    <section id="bot-panel" class="bot-panel glass hidden">
+      <header class="bot-panel-head">
+        <div id="bot-stage-dock" class="mochi-stage xs"></div>
+        <div class="bot-id"><b>Mochi</b><small>Your coding tutor</small></div>
+        <button id="bot-voice" class="icon-btn" title="Mute Mochi"><span data-icon="volume" data-size="17"></span></button>
+        <button id="bot-close" class="icon-btn" title="Close"><span data-icon="x" data-size="17"></span></button>
+      </header>
+      <div id="bot-messages" class="bot-messages">
+        <div class="bot-msg bot">Open a build and I will point at the exact line that needs work.</div>
+      </div>
+      <form id="bot-form" class="bot-form">
+        <input id="bot-input" placeholder="Ask about your code…" autocomplete="off" />
+        <button class="btn btn-primary btn-sm" type="submit">Ask</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="modal-root"></div>
+
   <script src="data/chimdata.js"></script>
   <script src="icons.js"></script>
+  <script src="crypto.js"></script>
   <script src="intro.js"></script>
-  <script src="duel.js"></script>
-  <script src="coach.js"></script>
   <script src="engine.js"></script>
+  <script src="pysim.js"></script>
+  <script src="preview.js"></script>
   <script src="local.js"></script>
   <script src="api.js"></script>
   <script src="bot.js"></script>
   <script src="editor.js"></script>
+  <script src="ui.js"></script>
+  <script src="views.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

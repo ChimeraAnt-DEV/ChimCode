@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="chim_bg">#07070F</color>
-    <color name="chim_panel">#14142A</color>
-    <color name="chim_text">#EEF0FF</color>
-    <color name="chim_muted">#9AA0C3</color>
-    <color name="chim_accent">#7C5CFF</color>
-    <color name="chim_accent2">#22D3EE</color>
+    <color name="chim_bg">#04070D</color>
+    <color name="chim_panel">#0B1628</color>
+    <color name="chim_text">#EEF5FF</color>
+    <color name="chim_muted">#93A7C8</color>
+    <color name="chim_accent">#2F7BFF</color>
+    <color name="chim_accent2">#4FD8FF</color>
 </resources>

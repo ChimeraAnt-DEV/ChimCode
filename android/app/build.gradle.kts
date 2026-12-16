@@ -19,8 +19,8 @@ android {
         applicationId = "dev.chimera.chimcode"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "2.0.0"
     }
 
     signingConfigs {
@@ -58,6 +58,7 @@ android {
     }
     buildFeatures {
         viewBinding = false
+        buildConfig = true
     }
 }
 
@@ -69,7 +70,7 @@ dependencies {
 }
 
 // Bundle the web app so the APK runs with no server at all.
-val copyWebAssets = tasks.register<Copy>("copyWebAssets") {
+val copyWebAssets = tasks.register<Sync>("copyWebAssets") {
     from(rootProject.file("../frontend"))
     into(layout.projectDirectory.dir("src/main/assets/www"))
     exclude("assets/icon/make_icons.py")

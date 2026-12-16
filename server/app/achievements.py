@@ -28,10 +28,28 @@ CATEGORY_META = {
     "social": ("Social", "🤝", "#ff5c8a"),
     "collection": ("Collection", "💎", "#22d3ee"),
     "superday": ("Super Days", "🌟", "#f59e0b"),
+    "missions": ("Missions", "🎯", "#5aa2ff"),
+    "rank": ("Rank", "🧭", "#4fd8ff"),
+    "studio": ("Studio Builds", "🧱", "#8b7bff"),
     "special": ("Special", "✨", "#a3e635"),
 }
 
 RARITY_POINTS = {"common": 5, "rare": 15, "epic": 40, "legendary": 100}
+
+# Data carries icon *names*; the frontend resolves them to vectors. This keeps
+# emoji out of the UI on every platform, including server responses.
+CATEGORY_ICONS = {
+    "milestone": "flag", "mastery": "medal", "social": "handshake",
+    "collection": "gem", "superday": "star", "missions": "target",
+    "rank": "compass", "studio": "layers", "special": "sparkle",
+}
+LANGUAGE_ICONS = {
+    "python": "code", "cpp": "settings", "javascript": "bolt", "typescript": "code",
+    "java": "server", "csharp": "target", "go": "heartbeat", "rust": "settings",
+    "sql": "db", "bash": "terminal", "htmlcss": "palette", "kotlin": "code",
+    "swift": "sparkle", "r": "chart", "php": "server", "lua": "gamepad",
+}
+RARITY_ICONS = {"common": "flag", "rare": "medal", "epic": "trophy", "legendary": "crown"}
 
 
 @dataclass
@@ -53,7 +71,8 @@ class Achievement:
             "description": self.description,
             "category": self.category,
             "categoryName": CATEGORY_META.get(self.category, (self.category, "🏆", "#888"))[0],
-            "icon": self.icon,
+            "icon": CATEGORY_ICONS.get(self.category) or LANGUAGE_ICONS.get(self.category)
+            or RARITY_ICONS.get(self.rarity, "trophy"),
             "rarity": self.rarity,
             "points": RARITY_POINTS[self.rarity],
             "metric": self.metric,
@@ -99,34 +118,30 @@ def _build() -> list[Achievement]:
     # Thresholds are deliberately demanding: early tiers are reachable, but the
     # meaningful badges require sustained, real practice.
     xp_tiers = []
-    for target in [500, 1500, 3000, 6000, 10000, 16000, 24000, 34000, 46000, 60000,
-                   80000, 105000, 135000, 170000, 210000, 260000, 320000, 400000,
-                   500000, 650000]:
+    for target in [1000, 3000, 6000, 12000, 20000, 32000, 48000, 68000, 92000,
+                   120000, 155000, 200000, 250000, 310000, 380000, 460000,
+                   550000, 650000, 760000, 900000]:
         xp_tiers.append((target, f"{target:,} XP"))
     items += _tiered("xp", "milestone", "⚡", "xp", xp_tiers)
 
     streak_tiers = [(d, f"{d} day streak") for d in
-                    [3, 7, 14, 21, 30, 45, 60, 90, 120, 180, 250, 365, 500]]
+                    [7, 14, 30, 60, 90, 150, 210, 300, 365, 500]]
     items += _tiered("streak", "milestone", "🔥", "streak", streak_tiers)
 
     lesson_tiers = [(n, f"{n} lessons done") for n in
-                    [5, 10, 20, 30, 40, 50, 60, 75, 90, 110, 130, 150, 175, 200]]
+                    [10, 20, 30, 45, 60, 80, 100, 125, 150, 180, 210]]
     items += _tiered("lessons", "milestone", "📚", "lessons_completed", lesson_tiers)
 
     perfect_tiers = [(n, f"{n} perfect lessons") for n in
-                     [5, 10, 18, 28, 40, 55, 70, 90, 110, 135]]
+                     [10, 20, 35, 50, 70, 90, 115, 140, 170]]
     items += _tiered("perfect", "milestone", "💯", "perfect_scores", perfect_tiers)
 
-    quiz_tiers = [(n, f"{n} quiz answers") for n in
-                  [10, 25, 50, 100, 175, 275, 400, 550, 750, 1000]]
-    items += _tiered("quiz", "milestone", "🧠", "quiz_correct", quiz_tiers)
-
     minute_tiers = [(n, f"{n} minutes in lessons") for n in
-                    [60, 180, 360, 600, 900, 1200, 1800, 2400, 3000, 4000, 5000, 6000]]
+                    [180, 600, 1200, 2400, 3600, 4800, 6000, 8000, 10000, 12000]]
     items += _tiered("minutes", "milestone", "⏱️", "minutes", minute_tiers)
 
     challenge_tiers = [(n, f"{n} challenges solved") for n in
-                       [3, 8, 15, 25, 40, 55, 70, 85, 100]]
+                       [5, 12, 25, 40, 60, 80, 100]]
     items += _tiered("challenge", "milestone", "🧩", "challenges_completed", challenge_tiers)
 
     # ---------------------------------------------------------- Super days
@@ -141,11 +156,7 @@ def _build() -> list[Achievement]:
     for lang_id, language in LANGUAGES.items():
         cat = lang_id if lang_id in CATEGORY_META else "milestone"
         icon = language.icon
-        items.append(Achievement(
-            f"{lang_id}-start", f"{language.name} Initiate", f"Complete your first {language.name} lesson.",
-            cat, icon, "common", "lessons_in", 1, scope=lang_id,
-        ))
-        for n in (3, 5, 10):
+        for n in (5, 10, 20):
             if len(language.lessons) >= n:
                 items.append(Achievement(
                     f"{lang_id}-{n}", f"{language.name} x{n}", f"Complete {n} {language.name} lessons.",
@@ -199,10 +210,6 @@ def _build() -> list[Achievement]:
     for language in LANGUAGES.values():
         for lesson in language.lessons:
             items.append(Achievement(
-                f"done-{lesson.id}", f"{lesson.title}", f"Finish the lesson '{lesson.title}'.",
-                "mastery", "✅", "common", "completed_lesson", 1, scope=lesson.id,
-            ))
-            items.append(Achievement(
                 f"ace-{lesson.id}", f"{lesson.title} Ace", f"Score 100% on '{lesson.title}'.",
                 "mastery", "🌟", "rare", "aced_lesson", 1, scope=lesson.id,
             ))
@@ -221,11 +228,6 @@ def _build() -> list[Achievement]:
                 "mastery", "💎", "epic", "mastered_lesson", 1, scope=lesson.id,
             ))
             items.append(Achievement(
-                f"speedrun-{lesson.id}", f"{lesson.title} Speedrun",
-                f"Finish '{lesson.title}' on your first attempt.",
-                "mastery", "⚡", "rare", "first_try_lesson", 1, scope=lesson.id,
-            ))
-            items.append(Achievement(
                 f"perfect-{lesson.id}", f"{lesson.title} Perfectionist",
                 f"Score 100% on '{lesson.title}' without using a hint.",
                 "mastery", "🌟", "epic", "perfect_nohint_lesson", 1, scope=lesson.id,
@@ -237,12 +239,10 @@ def _build() -> list[Achievement]:
     follower_tiers = [(i, f"{i} followers") for i in [5, 15, 30, 60, 100, 200, 400, 750]]
     items += _tiered("followers", "social", "📣", "followers", follower_tiers)
     items += [
-        Achievement("profile-pioneer", "Profile Pioneer", "Complete your profile.", "social", "🪪", "common", "profile_edits", 1),
-        Achievement("profile-stylist", "Profile Stylist", "Change your avatar and username.", "social", "💅", "rare", "profile_edits", 3),
-        Achievement("public-speaker", "Public Speaker", "Make your profile public.", "social", "🌍", "common", "is_public", 1),
         Achievement("social-butterfly", "Social Butterfly", "Have 10 friends and 20 followers.", "social", "🦋", "legendary", "friends", 10),
         Achievement("helpful-hand", "Helpful Hand", "Follow 15 other coders.", "social", "🙌", "epic", "following", 15),
         Achievement("community-pillar", "Community Pillar", "Reach 50 followers.", "social", "🏛️", "legendary", "followers", 50),
+        Achievement("mentor", "Mentor", "Reach 100 followers and 25 friends.", "social", "🧑‍🏫", "legendary", "followers", 100),
     ]
 
     # ---------------------------------------------------------- Collection
@@ -266,7 +266,7 @@ def _build() -> list[Achievement]:
     ]
 
     # ---------------------------------------------------------- Language variety
-    lang_tiers = [(i, f"{i} language{'s' if i > 1 else ''} started") for i in range(1, len(LANGUAGES) + 1)]
+    lang_tiers = [(i, f"{i} language{'s' if i > 1 else ''} started") for i in range(2, len(LANGUAGES) + 1)]
     items += _tiered("polyglot", "special", "🌐", "languages_started", lang_tiers)
     # Cross-language depth: reach a real foothold in many tracks at once.
     for n in (2, 3, 5, 8):
@@ -283,13 +283,50 @@ def _build() -> list[Achievement]:
         ))
     items += [
         Achievement("polyglot-legend", "Polyglot Legend", "Reach 5 lessons in every language.", "special", "🧙", "legendary", "min_lessons_all_langs", 5),
-        Achievement("night-owl", "Night Owl", "Study after midnight.", "special", "🦉", "rare", "night_sessions", 1),
-        Achievement("early-bird", "Early Bird", "Study before 7am.", "special", "🐦", "rare", "morning_sessions", 1),
-        Achievement("first-blood", "Hello, World", "Complete your very first lesson.", "special", "🎉", "common", "lessons_completed", 1),
-        Achievement("bot-friend", "Bot Friend", "Ask Mochi for help 10 times.", "special", "🤖", "rare", "bot_helps", 10),
         Achievement("bot-bestie", "Mochi's Bestie", "Ask Mochi for help 100 times.", "special", "🤖", "legendary", "bot_helps", 100),
-        Achievement("hint-collector", "Hint Collector", "Use 25 hints.", "special", "💡", "rare", "hints_used", 25),
         Achievement("self-reliant", "Self Reliant", "Complete 10 lessons without hints.", "special", "🧗", "epic", "no_hint_lessons", 10),
+    ]
+
+    # ---------------------------------------------------------- Missions
+    for n in (5, 15, 35, 70, 120, 200):
+        items.append(Achievement(
+            f"missions-{n}", f"{n} Missions", f"Claim {n} missions.",
+            "missions", "🎯", _rarity_for([5, 15, 35, 70, 120, 200].index(n), 6),
+            "missions_claimed", n,
+        ))
+    items += [
+        Achievement("mission-streak-30", "Mission Streak", "Claim a mission on 30 separate days.", "missions", "📅", "legendary", "mission_days", 30),
+        Achievement("mission-perfect-week", "Perfect Week", "Claim every active mission for a full week.", "missions", "🗓️", "epic", "mission_weeks", 1),
+    ]
+
+    # ---------------------------------------------------------- Rank
+    for rid, name, points in [
+        ("apprentice", "Apprentice", 150), ("builder", "Builder", 450),
+        ("engineer", "Engineer", 1000), ("architect", "Architect", 2000),
+    ]:
+        items.append(Achievement(
+            f"rank-{rid}", f"{name} Rank", f"Reach {name} rank with real evidence.",
+            "rank", "🧭", {"apprentice": "rare", "builder": "epic",
+                           "engineer": "legendary", "architect": "legendary"}[rid],
+            "rank_points", points,
+        ))
+    items += [
+        Achievement("rank-earned", "Earned, Not Given", "Reach Builder with 20 hint-free passes.", "rank", "🛡️", "legendary", "no_hint_lessons", 20),
+        Achievement("rank-climb", "The Climb", "Gain 500 rank points.", "rank", "📈", "epic", "rank_points", 500),
+        Achievement("rank-summit", "Summit", "Gain 2000 rank points.", "rank", "🏔️", "legendary", "rank_points", 2000),
+    ]
+
+    # ---------------------------------------------------------- Studio builds
+    for n in (3, 6, 10, 15, 20):
+        items.append(Achievement(
+            f"studio-{n}", f"{n} Studio Builds", f"Complete {n} studio builds.",
+            "studio", "🧱", _rarity_for((3, 6, 10, 15, 20).index(n), 5),
+            "studio_builds", n,
+        ))
+    items += [
+        Achievement("studio-preview-250", "Preview Driven", "Run the live preview 250 times.", "studio", "▶️", "epic", "preview_runs", 250),
+        Achievement("studio-three-langs", "Studio Polyglot", "Complete studio builds in three languages.", "studio", "🌐", "epic", "studio_langs", 3),
+        Achievement("studio-nohint-10", "Studio Without Help", "Complete 10 studio builds with no hints.", "studio", "🧗", "legendary", "studio_nohint", 10),
     ]
 
     # De-duplicate while preserving order.
@@ -314,5 +351,9 @@ def categories() -> list[dict[str, Any]]:
         counts[a.category] = counts.get(a.category, 0) + 1
     out = []
     for key, (name, icon, color) in CATEGORY_META.items():
-        out.append({"id": key, "name": name, "icon": icon, "color": color, "count": counts.get(key, 0)})
+        out.append({
+            "id": key, "name": name,
+            "icon": CATEGORY_ICONS.get(key) or LANGUAGE_ICONS.get(key) or "trophy",
+            "color": color, "count": counts.get(key, 0),
+        })
     return out

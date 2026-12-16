@@ -15,7 +15,7 @@ SERVER = Path(__file__).resolve().parent.parent / "server"
 sys.path.insert(0, str(SERVER))
 
 from app import achievements as ach  # noqa: E402
-from app import shop  # noqa: E402
+from app import missions, rank, shop  # noqa: E402
 from app.config import SUPER_DAY_COST  # noqa: E402
 from app.curriculum.registry import LANGUAGES, LESSON_INDEX  # noqa: E402
 
@@ -40,6 +40,7 @@ def _achievement_icon(category: str, rarity: str) -> str:
     return {
         "milestone": "flag", "mastery": "medal", "social": "handshake",
         "collection": "gem", "superday": "star", "special": "sparkle",
+        "missions": "target", "rank": "compass", "studio": "layers",
     }.get(category, _RARITY_ICON[rarity])
 
 
@@ -73,6 +74,7 @@ def build() -> dict:
         c["icon"] = {
             "milestone": "flag", "mastery": "medal", "social": "handshake",
             "collection": "gem", "superday": "star", "special": "sparkle",
+            "missions": "target", "rank": "compass", "studio": "layers",
         }.get(c["id"], _language_icon(c["id"]))
         categories.append(c)
 
@@ -100,6 +102,14 @@ def build() -> dict:
             for k, v in ach.CATEGORY_META.items()
         },
         "rarityPoints": ach.RARITY_POINTS,
+        "missions": missions.all_public(),
+        "missionCadences": list(missions.CADENCES),
+        "missionPerCadence": missions.PER_CADENCE,
+        "rank": {
+            "ranks": rank.RANKS,
+            "levels": rank.LEVEL_WEIGHT,
+            "belowRankFactor": rank.BELOW_RANK_FACTOR,
+        },
         "shop": shop_payload,
         "storeSlots": list(shop.SLOTS.keys()),
         "slotNames": shop.SLOTS,

@@ -46,7 +46,10 @@
   }
 
   // Mask comments and string contents so bracket counting ignores them.
-  function blankCommentsAndStrings(line) {
+  // Comment syntax is language-specific: CSS hex colours must not be treated
+  // as Python comments, or every gradient hides its closing bracket.
+  function blankCommentsAndStrings(line, language) {
+    const fam = family(language);
     let out = "";
     let inStr = null;
     let i = 0;
@@ -60,18 +63,26 @@
         continue;
       }
       if (ch === '"' || ch === "'" || ch === "`") { inStr = ch; out += ch; i += 1; continue; }
-      if (ch === "#" || (ch === "/" && line[i + 1] === "/")) break;
+      if (fam === "markup") {
+        if (line.startsWith("<!--", i) || line.startsWith("/*", i)) break;
+      } else if (fam === "python" || fam === "shell") {
+        if (ch === "#") break;
+      } else if (fam === "c_like") {
+        if (line.startsWith("//", i) || line.startsWith("/*", i)) break;
+      } else if (language === "sql" && line.startsWith("--", i)) {
+        break;
+      }
       out += ch;
       i += 1;
     }
     return out;
   }
 
-  function unbalanced(code, lines) {
+  function unbalanced(code, lines, language) {
     const issues = [];
     const stack = [];
     lines.forEach((raw, idx) => {
-      const masked = blankCommentsAndStrings(raw);
+      const masked = blankCommentsAndStrings(raw, language);
       for (let col = 0; col < masked.length; col += 1) {
         const ch = masked[col];
         if (BRACKETS[ch]) stack.push([ch, idx + 1]);
@@ -166,10 +177,10 @@
       }
     });
 
-    return issues.concat(unbalanced(code, lines));
+    return issues.concat(unbalanced(code, lines, language));
   }
 
-  function checkOk(check, code) {
+  function checkOk(check, code, language) {
     const value = check.value;
     const message = check.message || "Requirement not met.";
     switch (check.type) {
@@ -177,7 +188,7 @@
       case "not_contains": return [!code.includes(String(value)), message];
       case "regex": return [new RegExp(String(value)).test(code), message];
       case "min_lines": return [code.split("\n").filter((l) => l.trim()).length >= Number(value), message];
-      case "balanced": return [unbalanced(code, code.split("\n")).length === 0, message];
+      case "balanced": return [unbalanced(code, code.split("\n"), language || "python").length === 0, message];
       default: return [true, message];
     }
   }
@@ -208,7 +219,7 @@
     // correct solution. Otherwise we would be pointing at code that does not
     // satisfy the task.
     const reference = referenceSolution(lesson);
-    const referencePasses = (lesson.checks || []).every((c) => checkOk(c, reference)[0]);
+    const referencePasses = (lesson.checks || []).every((c) => checkOk(c, reference, lesson.language)[0]);
     const ref = reference.split("\n").filter((l) => l.trim());
     if (!referencePasses || !ref.length) {
       const unmet = unmetOf();
@@ -256,7 +267,7 @@
     const results = [];
     let passed = 0;
     checks.forEach((check) => {
-      const [ok, message] = checkOk(check, code);
+      const [ok, message] = checkOk(check, code, lesson.language);
       if (ok) passed += 1;
       results.push({ ok, message });
     });
@@ -272,8 +283,8 @@
   }
 
   function referenceSolution(lesson) {
-    if (lesson.solution && (lesson.checks || []).every((ch) => checkOk(ch, lesson.solution)[0])) return lesson.solution;
-    if (lesson.example && (lesson.checks || []).every((ch) => checkOk(ch, lesson.example)[0])) return lesson.example;
+    if (lesson.solution && (lesson.checks || []).every((ch) => checkOk(ch, lesson.solution, lesson.language)[0])) return lesson.solution;
+    if (lesson.example && (lesson.checks || []).every((ch) => checkOk(ch, lesson.example, lesson.language)[0])) return lesson.example;
     if (lesson.solution) return lesson.solution;
     return lesson.starter ? (lesson.starter + "\n" + lesson.example).trim() : lesson.example;
   }

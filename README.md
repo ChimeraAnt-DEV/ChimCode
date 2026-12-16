@@ -1,381 +1,236 @@
-<div align="center">
-
-<img src="frontend/assets/icon/icon-256.png" width="128" height="128" alt="ChimCode app icon" />
-
 # ChimCode
 
-### Learn to code. Then build *anything.*
+### Read three ideas. Then build something real.
 
-A premium, animated coding tutor that takes you from your very first `print()`
-all the way to **Python bots, C++ engines and live servers** — with a 2D robot
-named **Mochi** who hovers over your mistakes and explains exactly what to fix.
+ChimCode is a coding tutor that runs **offline first**. The web app is a static
+site. A JavaScript backend implements the whole API in the browser and persists
+to `localStorage`. A native Android app bundles the same frontend, so it works
+with no network and no server. An optional Python/FastAPI service adds shared
+cloud accounts and sync.
 
-[![Languages](https://img.shields.io/badge/languages-16-7c5cff?style=for-the-badge)](.)
-[![Lessons](https://img.shields.io/badge/lessons-75-22d3ee?style=for-the-badge)](.)
-[![Achievements](https://img.shields.io/badge/achievements-955-fbbf24?style=for-the-badge)](.)
-[![License](https://img.shields.io/badge/license-MIT-f472b6?style=for-the-badge)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.11%2B-3776ab?style=for-the-badge&logo=python&logoColor=white)](.)
-[![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](.)
-[![Android APK](https://img.shields.io/badge/Android-APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/ChimeraAnt-DEV/ChimCode/releases/latest)
+The teaching loop is build-first: at most three short concept cards, then code.
+HTML/CSS and JavaScript render in a live sandboxed preview. Python runs in a
+safe subset interpreter with a real console. Mochi, the 2D tutor, points at the
+exact line that needs work. Lessons never show the answer or a quiz key.
 
-</div>
+## Quick start
 
----
-
-## What makes ChimCode different
-
-Most coding apps stop at `hello world`. ChimCode is built for people who want to
-**build real things** — Discord bots, HTTP servers, scrapers, systems code — and
-who want a tutor that actually watches their code.
-
-- 🔌 **No server required.** ChimCode runs entirely in your browser. The whole
-  app, all 75 lessons and the achievement engine work offline; your account and
-  progress save on your device. There is nothing to sign up for or pay for.
-- 🎨 **A real vector icon set.** Every icon is hand-drawn SVG that inherits its
-  colour and scales crisply — no emoji standing in for design.
-- 🤖 **Mochi, a 2D animated robot tutor.** A real canvas-rendered robot with a
-  head, torso, robotic arms and legs. It hovers *directly above your mistake*
-  with a speech bubble telling you what is wrong and what it should be instead.
-- ✨ **Transparent ghost text.** When you are missing a piece of code, faint
-  green text appears exactly where you need to type it. You finish the line
-  yourself — Mochi never does the work for you.
-- 🗣️ **A bot voice.** Mochi explains concepts out loud in a synthesized bot
-  voice while the text appears on screen.
-- 🌟 **Super Days.** Spend Books to unlock a whole day of *only hard stuff*.
-  Mochi explains as many times as you need, opens a menu of "same idea, new
-  shape" practice problems, and narrates a full line-by-line walkthrough while
-  you retype it yourself.
-- 🏆 **955 achievements** across milestones, every language, lesson mastery,
-  social play, your collection and Super Days.
-- 👥 **A real social layer.** Custom accounts, profile pictures, bios,
-  usernames, followers, friends, online/offline status and live progress.
-- 📖 **Books currency.** Earn Books by learning and spend them on avatars,
-  profile effects, card overlays, themes, banners and Super Days.
-- 💎 **A VIP interface.** Glassmorphism, animated gradients, floating orbs,
-  a premium dark theme and six unlockable themes.
-- 📱 **A native Android app.** WebView shell with native Text-To-Speech for
-  Mochi's voice, adaptive launcher icons and an in-app server setup screen.
-
----
-
-## Downloads
-
-### Option 1 — Android app (easiest)
-
-A native Android app is included in [`android/`](android). Everything is
-bundled inside it, so it works immediately — **no server, no internet, nothing
-to set up**.
-
-**Download the APK** — [**chimcode-1.4.0-android.apk**](https://github.com/ChimeraAnt-DEV/ChimCode/releases/latest)
-(signed, Android 7.0+). Open it, allow *Install unknown apps*, install.
-
-**Build it yourself:**
+### Just open the web app
 
 ```bash
-python3 tools/export_static_data.py
-cd android
-echo "sdk.dir=$ANDROID_HOME" > local.properties
-./gradlew assembleDebug               # or assembleRelease for a signed build
-```
-
-Requires JDK 17+ and Android SDK platform 34. See [`android/README.md`](android/README.md).
-
-### Option 2 — Just open the web app
-
-ChimCode is a static site. **No server is needed** — the app runs entirely in
-your browser and saves progress on your device.
-
-```bash
-git clone https://github.com/ChimeraAnt-DEV/ChimCode.git
-cd ChimCode/frontend
+cd frontend
 python3 -m http.server 8080
+# open http://localhost:8080
 ```
 
-Then open **<http://localhost:8080>**. That is the whole setup. Any static file
-server works.
+No build step. No npm install. No server required. Everything saves on the
+device.
 
-### Option 3 — Run the optional server
-
-A Python server is included for shared accounts, a leaderboard across devices
-and a REST API. It is completely optional.
+### Optional cloud server
 
 ```bash
 ./run.sh
+# serves the app and the REST API on http://localhost:12000
 ```
 
-Then open **<http://localhost:12000>**. `run.sh` creates a virtual environment,
-installs the dependencies, generates a secret key and starts the server.
-
-### Option 4 — Download the ZIP
-
-1. Click the green **`< > Code`** button on GitHub.
-2. Choose **Download ZIP**, then unzip it.
-3. Follow option 2 or 3 above.
-
-### App icon
-
-The full icon set is generated and committed under
-[`frontend/assets/icon/`](frontend/assets/icon) — PNGs from 16px to 1024px plus
-an SVG. Regenerate them any time with:
+Or deploy the included service somewhere permanent. See
+[`docs/CLOUD.md`](docs/CLOUD.md) for Docker, Render and Fly instructions.
 
 ```bash
-python frontend/assets/icon/make_icons.py
+docker build -t chimcode .
+docker run -p 8000:8000 \
+  -e CHIMCODE_ENV=production \
+  -e CHIMCODE_SECRET_KEY="$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')" \
+  -v chimcode_data:/data \
+  chimcode
 ```
 
-It uses only the Python standard library, so no image tools are required.
+### Android
 
----
+```bash
+cd android
+./gradlew assembleDebug
+# android/app/build/outputs/apk/debug/app-debug.apk
+```
 
-## The languages you will master
+The Gradle `copyWebAssets` task bundles `frontend/` into the APK at build time.
+The app loads `file:///android_asset/www/index.html`, uses edge-to-edge safe
+areas, and bridges Mochi's voice to native Android `TextToSpeech`.
 
-| Language | Track highlights |
-| --- | --- |
-| 🐍 **Python** | Basics → classes, async, **Discord bots**, **FastAPI servers**, scraping, pytest |
-| ⚙️ **C++** | Syntax, pointers, STL, memory & smart pointers, templates, **TCP servers**, profiling |
-| 🟨 **JavaScript** | Variables, arrays & methods, async/await, **Node.js servers** |
-| 🔷 **TypeScript** | Static types, interfaces, generics, unions |
-| ☕ **Java** | Classes, inheritance, collections, **Spring Boot APIs** |
-| 🎯 **C#** | Console apps, LINQ, async, Tasks |
-| 🐹 **Go** | Packages, goroutines & channels, **net/http servers** |
-| 🦀 **Rust** | Ownership & borrowing, `Result`/`Option`, error handling |
-| 🗄️ **SQL** | `SELECT`, filtering, joins and aggregation |
-| 🖥️ **Bash** | Scripts, loops, automation and pipes |
-| 🎨 **HTML & CSS** | Structure, styling, animations, responsive layout |
-| 🟪 **Kotlin** | Android development, null safety |
-| 🕊️ **Swift** | Apple platforms, optionals and guard |
-| 📈 **R** | Vectors, data frames, statistics |
-| 🐘 **PHP** | Server-side web scripting |
-| 🌙 **Lua** | Embeddable scripting, tables |
+## What is different
 
-Every lesson includes **theory**, a worked **example**, a hands-on **task**,
-live **mistake detection**, a **multiple-choice check**, and most have a bonus
-**challenge**.
+- **A live result, not a wall of text.** HTML/CSS and JS run in a sandboxed
+  iframe. Python prints into a console. The preview updates as you type.
+- **Three ideas, then build.** Studio lessons cap the concept cards at three and
+  spend the rest of the time on a real project.
+- **Hidden checks.** The lesson never lists the quiz answer or the solution.
+  Feedback names the missing requirement. The ghost hint appears only after a
+  failed attempt.
+- **A rank that moves on evidence.** Explorer → Apprentice → Builder →
+  Engineer → Architect. Clean passes at or above your tier earn the most.
+  Hints and retries reduce the value. Repeated failure below your tier triggers
+  a recalibration.
+- **Missions with teeth.** Daily, weekly and season goals such as two passes at
+  your rank, a hint-free pass, five fixed mistakes, ten preview runs, five
+  challenges, or a five-day streak. Nothing completes by opening the app.
+- **Hard achievements.** 876 deterministic badges. Per-lesson aces, challenges,
+  clean runs, flawless runs, language breadth, rank, missions and studio builds.
+- **Real local accounts.** PBKDF2-SHA256 password hashes, multiple profiles per
+  device, sign-in and sign-out. No email required.
+- **A cloud you can actually run.** A production-ready FastAPI service with
+  Docker/Render/Fly configs, persistent storage, JWT sessions, rate limiting,
+  security headers and a merge-based sync API.
+- **Mochi is a character.** A canvas-drawn head, visor, antenna, articulated
+  arms and legs, a real thumbs-up, blinking, waving, thinking and celebration.
+  The app icon is a full-body thumbs-up Mochi, drawn as SVG and rasterised.
 
----
+## The learning model
 
-## How Mochi teaches
+Each studio lesson has:
 
-1. **You type code.** The editor analyses it as you go.
-2. **A mistake appears.** Mochi pops up above that exact line:
+1. Up to three concept cards.
+2. A demonstration, separate from the solution.
+3. A build brief with hidden checks.
+4. A starter file that is real, editable code.
+5. Progressive hints, a challenge mode, and a narrated walkthrough.
 
-   > `'prnt' is not a python keyword. Did you mean 'print'?` → `print`
+A pass is worth Books and XP once. Re-running a finished lesson is free practice
+and pays nothing. A challenge must be a real attempt, not the starter or the
+example.
 
-3. **Ghost text shows the fix.** Faint green text marks where the missing piece
-   goes, so you complete it yourself.
-4. **Run & check.** You get a score, a checklist and a list of what Mochi found.
-5. **Ask Mochi anything.** It answers in the dock, in text and out loud.
-6. **Watch Mochi build it.** A full narrated walkthrough — you retype every line.
+### Tracks
 
-On a **Super Day**, step 6 becomes the main event: the bot explains endlessly,
-opens a menu of variations on the thing you are stuck on, and never writes the
-answer for you.
+- **Foundations** — structure, styling, first interactions.
+- **Builder** — multi-part projects, state, async work.
+- **Professional** — accessibility, architecture, production habits.
 
----
+The path shown to a learner depends on their rank. The Library still exposes
+every language and every drill.
 
-## Features at a glance
+## Studio projects
 
-<table>
-<tr><td width="50%" valign="top">
+| Track | HTML/CSS | JavaScript | Python |
+| --- | --- | --- | --- |
+| Foundations | Profile card, responsive dashboard | Data list, event counter | Receipt printer, grade calculator |
+| Builder | Glass stats panel, sticky nav, accessible form | Task state, loading state | Inventory report, pricing toolkit |
+| Professional | Motion-safe loader, portfolio, theme tokens | Animated canvas, persistent app | Order analyser, account class |
 
-**Learning**
-- 16 languages, 75 guided lessons
-- Beginner → expert difficulty tiers
-- Live static mistake analysis
-- Bot overlay above the error
-- Ghost-text completion hints
-- Narrated walkthroughs
-- Quizzes and challenges
-- Per-lesson progress tracking
+Plus the drill library across Python, C++, JavaScript, TypeScript, Java, C#,
+Go, Rust, SQL, Bash, Kotlin, Swift, R, PHP and Lua.
 
-</td><td width="50%" valign="top">
+## Missions and rank
 
-**Account & social**
-- Email + password accounts
-- Custom username, avatar, bio
-- Public or private profiles
-- Followers and friends
-- Online / offline presence
-- Leaderboard and live feed
-- See anyone's progress & trophies
+Missions rotate deterministically per day, week and season, so the client and
+the server agree on the active set. Goals are measured against real work:
+lesson passes, hint use, preview runs, mistakes fixed, lines passed, challenges,
+streak, languages touched, and rank points.
 
-</td></tr>
-<tr><td valign="top">
+Rank points come from `evidence_points()` in `server/app/rank.py` (mirrored in
+`frontend/local.js`). A clean pass at or above your rank is worth full weight.
+A challenge adds 35%. Below-rank work is discounted. The client also records a
+small growth bonus when a failed attempt improves, and can recalibrate down
+after sustained failure below the current tier.
 
-**Progression**
-- 955 achievements, 17 categories
-- XP, streaks and levels
-- Books currency
-- Rarity tiers: common → legendary
+## Accounts and sync
 
-</td><td valign="top">
+- Local accounts: PBKDF2-SHA256 with a random salt and 60,000 iterations. The
+  pure-JS fallback runs on `file://` Android WebViews where `crypto.subtle` is
+  unavailable.
+- Server accounts: the same model, plus JWT sessions.
+- Sync: `GET /api/sync/export` and `POST /api/sync`. Merges keep the best score,
+  prefer challenged/completed status, union achievements and inventory, take
+  max stats and rank points, and insert mission claims once.
+- Cloud mode is explicit. If the server disappears, the app falls back to the
+  offline account.
 
-**Customisation**
-- 8 avatars, 8 frames
-- 6 profile effects
-- 5 card overlays
-- 6 themes
-- 6 profile banners
-- Super Day boosts
+**The project does not host a 24/7 instance for you.** It ships the deployable
+service and the one-command configs. `docs/CLOUD.md` explains the trade-offs.
 
-</td></tr>
-</table>
+## UI
 
----
+Black, blue and white glass. Square rounded corners. Opaque fallback behind
+`@supports not (backdrop-filter: blur(1px))` so old Android WebViews never turn
+the panels into flat grey cards. Widgets for rank, missions, streak, weekly
+activity, languages and achievements. Responsive from a 390 px phone to a
+desktop. Safe-area padding for notches and gesture bars.
 
-## Tech stack
+## Testing
 
-| Layer | Choice | Why |
-| --- | --- | --- |
-| App | **Vanilla JS + Canvas** | No build step and no server; runs from a static file |
-| Local backend | **JavaScript + `localStorage`** | The whole API, offline, in the browser |
-| Optional server | **FastAPI** + Uvicorn | Shared accounts and a REST API for multi-device use |
-| Shared data | **Generated JS** | Curriculum, achievements and shop come from the server source |
-| Database (server) | **SQLite** (stdlib) | Zero-config, file-based, easy to reset |
-| Auth (server) | **PBKDF2 + HMAC JWT** (stdlib) | Secure hashing and tokens with no dependencies |
-| Android | **Kotlin + AndroidX WebView** | Native shell with a Text-To-Speech bridge |
-| Icons | **stdlib PNG writer** | Reproducible assets, no tooling required |
+```bash
+node tools/test_local_backend.js   # offline accounts, rank, missions, grading, sync
+python3 tools/test_content.py      # curriculum invariants and every solution
+python3 tools/test_server.py       # real uvicorn process, HTTP flow
+python3 tools/check_assets.py      # Android asset paths must be relative
+```
 
-The curriculum, the 955-achievement engine and the shop live once in Python
-(`server/app/`) and are exported to `frontend/data/chimdata.js` by
-`tools/export_static_data.py`. The JavaScript engine and local backend read that
-same data, so the offline app and the server can never drift apart.
-
-The only third-party runtime dependencies are `fastapi`, `uvicorn` and
-`pydantic`, and only if you run the optional server.
-
----
+The local suite covers every reference solution, the anti-farming rules, rank
+evidence, mission claims, sync merges and multi-account sign-in. The server suite
+starts a real uvicorn process on a temporary data directory.
 
 ## Project layout
 
 ```
-ChimCode/
-├── frontend/                  # The whole app — runs with no server
-│   ├── index.html
-│   ├── styles.css             # Glassmorphism, animations, six themes
-│   ├── app.js                 # Routing, lessons, shop, profiles, onboarding
-│   ├── api.js                 # Picks local or server backend automatically
-│   ├── local.js               # The entire API in the browser (localStorage)
-│   ├── engine.js              # Grading, mistake detection, ghost text, walkthroughs
-│   ├── icons.js               # Hand-drawn SVG icon set (no emoji)
-│   ├── bot.js                 # Mochi: canvas robot + speech-synthesis voice
-│   ├── editor.js              # Editor, mistake markers, ghost text, bot overlay
-│   ├── data/chimdata.js       # Generated curriculum, achievements and shop
-│   ├── manifest.webmanifest
-│   └── assets/icon/           # App icons 16→1024px, SVG, generator script
-├── server/                    # Optional: shared accounts + REST API
-│   ├── app/
-│   │   ├── main.py            # FastAPI app and every API route
-│   │   ├── database.py        # SQLite schema and helpers
-│   │   ├── security.py        # PBKDF2 hashing + JWT
-│   │   ├── engine.py          # Python twin of frontend/engine.js
-│   │   ├── achievements.py    # The 955-achievement source of truth
-│   │   ├── shop.py            # Cosmetics catalogue (source of truth)
-│   │   └── curriculum/        # Lesson content (source of truth)
-│   └── requirements.txt
-├── tools/
-│   ├── export_static_data.py  # server/app/* -> frontend/data/chimdata.js
-│   └── test_local_backend.js  # Headless tests for the offline backend
-├── android/                   # Native Android app (bundled, offline)
-│   ├── app/src/main/          # Activity, layout, manifest, launcher icons
-│   ├── tools/                 # Launcher icon generator
-│   └── gradlew                # Gradle wrapper
-├── .github/workflows/         # CI that builds the APKs
-├── run.sh                     # Launches the optional server
-└── README.md
+frontend/
+  app.js          boot, auth, setup, routing, HUD, Mochi dock
+  views.js        dashboard, learn, studio, missions, achievements, shop, profile, cloud
+  local.js        the whole offline API: accounts, rank, missions, sync
+  api.js          local/cloud selection and cloud actions
+  engine.js       grading, mistake detection, ghost text, coaching
+  editor.js       code editor, markers, ghost text
+  preview.js      sandboxed HTML/JS preview + console capture
+  pysim.js        safe Python subset interpreter
+  crypto.js       PBKDF2-SHA256 with a WebCrypto fast path
+  bot.js          Mochi, the 2D character
+  ui.js           toasts, modals, formatting, avatars, widgets
+  icons.js        vector icon set (no emoji)
+  styles.css      the design system
+  data/chimdata.js generated content (do not edit by hand)
+server/app/
+  main.py         FastAPI routes, auth, rank, missions, sync
+  curriculum/     lesson content, including studio_lessons
+  achievements.py 876 deterministic badges
+  missions.py     daily/weekly/season catalogue
+  rank.py         rank ladder and evidence weights
+  engine.py       Python grading engine
+tools/
+  export_static_data.py  regenerate chimdata.js
+  test_local_backend.js  offline flow tests
+  test_content.py        content invariants
+  test_server.py         real HTTP tests
+android/          native Android shell (Kotlin WebView + TTS bridge)
+docs/             design, plan and cloud deployment
 ```
-
----
 
 ## Configuration
 
-All optional — sensible defaults apply.
+Server:
 
-| Variable | Default | Purpose |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `CHIMCODE_SECRET_KEY` | random per boot | Signing key for JWTs (set this in production) |
-| `CHIMCODE_DATA_DIR` | `server/data` | Where the SQLite database lives |
-| `CHIMCODE_SUPERDAY_COST` | `250` | Books required to start a Super Day |
-| `CHIMCODE_JWT_HOURS` | `720` | Session lifetime in hours |
-| `HOST` / `PORT` | `0.0.0.0` / `12000` | Bind address for `run.sh` |
+| `CHIMCODE_ENV` | `development` | `production` requires a secret. |
+| `CHIMCODE_SECRET_KEY` | random | JWT signing key. Required in production. |
+| `CHIMCODE_DATA_DIR` | `server/data` | SQLite location. Mount a volume in production. |
+| `CHIMCODE_ORIGINS` | `*` | CORS allow-list. |
+| `CHIMCODE_JWT_HOURS` | `720` | Session lifetime. |
+| `CHIMCODE_SUPERDAY_COST` | `250` | Books for a Super Day. |
 
----
+Frontend: open the **Cloud** screen to set a server URL, test it, sign in and
+sync. Nothing else is required.
 
-## API reference
+## Content pipeline
 
-<details>
-<summary><b>Click to expand the endpoints</b></summary>
-
-| Method | Path | Description |
-| --- | --- | --- |
-| `POST` | `/api/auth/register` | Create an account |
-| `POST` | `/api/auth/login` | Log in, returns a token |
-| `GET` | `/api/me` | Current user |
-| `POST` | `/api/heartbeat` | Refresh online status |
-| `GET` | `/api/catalogue` | All languages |
-| `GET` | `/api/languages/{id}` | One language with lessons |
-| `GET` | `/api/lessons/{id}` | One lesson with checks |
-| `POST` | `/api/analyze` | Static analysis only (no rewards) |
-| `POST` | `/api/submit` | Grade a submission, award rewards |
-| `POST` | `/api/challenge` | Submit a challenge solution |
-| `POST` | `/api/quiz` | Answer a lesson quiz |
-| `POST` | `/api/bot/help` | Ask Mochi for help |
-| `GET` | `/api/bot/walkthrough/{id}` | Narrated walkthrough |
-| `POST` | `/api/superday/buy` | Activate a Super Day |
-| `GET` | `/api/progress` | Lesson progress and stats |
-| `GET` | `/api/achievements` | All achievements and earned state |
-| `GET` | `/api/shop` | Cosmetics catalogue + wallet |
-| `POST` | `/api/shop/buy/{id}` | Buy a cosmetic |
-| `POST` | `/api/shop/equip/{id}` | Equip a cosmetic |
-| `POST` | `/api/profile` | Update bio, avatar, privacy |
-| `POST` | `/api/username` | Change your username |
-| `POST` | `/api/onboarding` | Save onboarding answers |
-| `GET` | `/api/users` | Public profiles |
-| `GET` | `/api/users/{username}` | One profile with trophies |
-| `POST` | `/api/follow/{username}` | Follow / unfollow |
-| `POST` | `/api/friends/{username}` | Add / remove friend |
-| `GET` | `/api/leaderboard` | Top coders by XP |
-| `GET` | `/api/feed` | Live activity feed |
-| `GET` | `/api/health` | Health and content counts |
-
-</details>
-
-Interactive docs are available at **`/docs`** while the server runs.
-
----
-
-## Reset your data
-
-The database is a single SQLite file. To start fresh:
+`server/app/` is the single source of truth for lessons, achievements, missions,
+rank and the shop. After changing content:
 
 ```bash
-rm -rf server/data
+python3 tools/export_static_data.py
+node tools/test_local_backend.js
+python3 tools/test_content.py
 ```
 
-It will be recreated on the next boot.
-
----
-
-## Roadmap
-
-- [ ] Real code execution in a sandboxed runner
-- [ ] Community-published lessons
-- [ ] Mobile app wrapper (PWA install already works)
-- [ ] More languages: Haskell, Scala, Elixir, Dart
-
----
-
-## Contributing
-
-Issues and pull requests are welcome. Please keep the frontend dependency-free
-and the backend on the standard library wherever practical.
-
----
+The exporter writes `frontend/data/chimdata.js`, which the offline engine reads.
+Never hand-edit that file.
 
 ## License
 
-Released under the [MIT License](LICENSE).
-
-<div align="center">
-<br />
-<b>ChimCode</b> — because "hello world" was never the goal.
-</div>
+MIT. See `LICENSE`.

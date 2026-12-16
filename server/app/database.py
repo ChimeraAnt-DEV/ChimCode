@@ -45,7 +45,14 @@ CREATE TABLE IF NOT EXISTS users (
     super_until   INTEGER NOT NULL DEFAULT 0,
     is_public     INTEGER NOT NULL DEFAULT 1,
     created_at    INTEGER NOT NULL,
-    last_seen     INTEGER NOT NULL DEFAULT 0
+    last_seen     INTEGER NOT NULL DEFAULT 0,
+    skill_points  INTEGER NOT NULL DEFAULT 0,
+    skill_rank    TEXT NOT NULL DEFAULT 'explorer',
+    calibration   TEXT NOT NULL DEFAULT '',
+    accent        TEXT NOT NULL DEFAULT 'blue',
+    banner        TEXT NOT NULL DEFAULT 'grid',
+    title         TEXT NOT NULL DEFAULT '',
+    settings      TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS lesson_progress (
@@ -129,12 +136,66 @@ CREATE TABLE IF NOT EXISTS stats (
     PRIMARY KEY (user_id, key)
 );
 
+CREATE TABLE IF NOT EXISTS rank_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    points     INTEGER NOT NULL,
+    lesson_id  TEXT NOT NULL DEFAULT '',
+    title      TEXT NOT NULL DEFAULT '',
+    kind       TEXT NOT NULL DEFAULT 'lesson',
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mission_counters (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    period  TEXT NOT NULL,
+    metric  TEXT NOT NULL,
+    value   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, period, metric)
+);
+
+CREATE TABLE IF NOT EXISTS mission_claims (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    mission_id TEXT NOT NULL,
+    period     TEXT NOT NULL,
+    claimed_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, mission_id, period)
+);
+
+CREATE TABLE IF NOT EXISTS mission_days (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day     TEXT NOT NULL,
+    PRIMARY KEY (user_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS mission_weeks (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    week    TEXT NOT NULL,
+    PRIMARY KEY (user_id, week)
+);
+
 CREATE INDEX IF NOT EXISTS idx_activity_user ON activity(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_progress_user ON lesson_progress(user_id);
 CREATE INDEX IF NOT EXISTS idx_achievements_user ON achievements(user_id);
+CREATE INDEX IF NOT EXISTS idx_rank_events_user ON rank_events(user_id, created_at DESC);
 """
+
+# Columns added after the first release. SQLite can add them in place.
+_USER_COLUMNS = [
+    ("skill_points", "INTEGER NOT NULL DEFAULT 0"),
+    ("skill_rank", "TEXT NOT NULL DEFAULT 'explorer'"),
+    ("calibration", "TEXT NOT NULL DEFAULT ''"),
+    ("accent", "TEXT NOT NULL DEFAULT 'blue'"),
+    ("banner", "TEXT NOT NULL DEFAULT 'grid'"),
+    ("title", "TEXT NOT NULL DEFAULT ''"),
+    ("settings", "TEXT NOT NULL DEFAULT '{}'"),
+]
 
 
 def init_db() -> None:
     with db() as conn:
         conn.executescript(SCHEMA)
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        for name, ddl in _USER_COLUMNS:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")

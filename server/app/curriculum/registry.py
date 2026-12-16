@@ -1,7 +1,7 @@
 """Registry that assembles every language and lesson into one catalogue."""
 from __future__ import annotations
 
-from . import cpp_lessons, extra_lessons, more_lessons, python_lessons, web_lessons
+from . import cpp_lessons, extra_lessons, more_lessons, python_lessons, studio_lessons, web_lessons
 from .schema import Language
 
 LANGUAGE_META = [
@@ -52,6 +52,8 @@ def _build() -> None:
         by_lang[lesson.language].append(lesson)
     for lesson in more_lessons.LESSONS:
         by_lang[lesson.language].append(lesson)
+    for lesson in studio_lessons.LESSONS:
+        by_lang.setdefault(lesson.language, []).append(lesson)
     for lesson in extra_lessons.LESSONS:
         by_lang.setdefault(lesson.language, []).append(lesson)
 

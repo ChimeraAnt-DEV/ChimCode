@@ -1,32 +1,68 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
-  <!-- Adaptive-icon foreground. Android masks the outer shape and may crop
-       anything outside the central 72dp safe zone, so the mark is scaled to
-       fit ~62dp and centred on the 108dp canvas. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#9cc2ff"/>
+      <stop offset="0.35" stop-color="#4b86f0"/>
+      <stop offset="0.72" stop-color="#2f6ad6"/>
+      <stop offset="1" stop-color="#1b3f8f"/>
+    </linearGradient>
+    <linearGradient id="shellDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a58b4"/>
+      <stop offset="1" stop-color="#12306b"/>
+    </linearGradient>
     <linearGradient id="visor" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#12122A"/>
-      <stop offset="1" stop-color="#07070F"/>
+      <stop offset="0" stop-color="#040b18"/>
+      <stop offset="1" stop-color="#0b1c38"/>
     </linearGradient>
     <linearGradient id="eye" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#8AF4FF"/>
-      <stop offset="1" stop-color="#22D3EE"/>
+      <stop offset="0" stop-color="#e6feff"/>
+      <stop offset="1" stop-color="#4fd8ff"/>
     </linearGradient>
-    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
-      <feGaussianBlur stdDeviation="1.6" result="b"/>
-      <feMerge>
-        <feMergeNode in="b"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2c4"/>
+      <stop offset="1" stop-color="#ffb020"/>
+    </linearGradient>
   </defs>
-  <!-- Centre the mark (bounds ~288x309, centre ~(256,211)) then scale to ~62dp. -->
-  <g transform="translate(54 54) scale(0.205) translate(-256 -211)">
-    <line x1="256" y1="96" x2="256" y2="150" stroke="#E8ECFF" stroke-width="15" stroke-linecap="round"/>
-    <circle cx="256" cy="78" r="21" fill="#FFC94D" filter="url(#glow)"/>
-    <rect x="112" y="150" width="288" height="216" rx="76" fill="url(#visor)"/>
-    <rect x="112" y="150" width="288" height="216" rx="76" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="3"/>
-    <rect x="166" y="204" width="62" height="92" rx="29" fill="url(#eye)" filter="url(#glow)"/>
-    <rect x="284" y="204" width="62" height="92" rx="29" fill="url(#eye)" filter="url(#glow)"/>
-    <rect x="212" y="316" width="88" height="17" rx="8.5" fill="#22D3EE" fill-opacity="0.9"/>
+  <g transform="translate(76 70) scale(0.7)">
+    <ellipse cx="256" cy="448" rx="118" ry="20" fill="#02060f" opacity="0.5"/>
+    <g stroke="url(#shellDark)" stroke-width="30" stroke-linecap="round" fill="none">
+      <path d="M214 356 Q204 392 206 408"/>
+      <path d="M298 356 Q308 392 306 408"/>
+    </g>
+    <g stroke="url(#shell)" stroke-width="24" stroke-linecap="round" fill="none">
+      <path d="M206 408 Q202 428 198 438"/>
+      <path d="M306 408 Q310 428 314 438"/>
+    </g>
+    <rect x="174" y="434" width="52" height="24" rx="12" fill="#12306b"/>
+    <rect x="286" y="434" width="52" height="24" rx="12" fill="#12306b"/>
+    <rect x="190" y="244" width="132" height="128" rx="44" fill="url(#shell)" stroke="#08152c" stroke-width="5"/>
+    <circle cx="256" cy="310" r="25" fill="#061426" stroke="#6ff0ff" stroke-width="3"/>
+    <circle cx="256" cy="310" r="15" fill="url(#eye)"/>
+    <circle cx="194" cy="266" r="18" fill="#12306b"/>
+    <circle cx="318" cy="266" r="18" fill="#12306b"/>
+    <path d="M194 268 Q162 306 158 340" fill="none" stroke="url(#shellDark)" stroke-width="26" stroke-linecap="round"/>
+    <path d="M158 340 Q156 356 156 366" fill="none" stroke="url(#shell)" stroke-width="22" stroke-linecap="round"/>
+    <circle cx="156" cy="372" r="19" fill="url(#shell)" stroke="#08152c" stroke-width="3"/>
+    <path d="M318 268 Q372 300 396 258" fill="none" stroke="url(#shellDark)" stroke-width="26" stroke-linecap="round"/>
+    <path d="M396 258 Q412 232 416 216" fill="none" stroke="url(#shell)" stroke-width="22" stroke-linecap="round"/>
+    <g transform="translate(428 198) rotate(10)">
+      <rect x="-24" y="-4" width="48" height="42" rx="17" fill="url(#shell)" stroke="#08152c" stroke-width="4"/>
+      <path d="M-16 -2 Q-20 -20 -16 -34" fill="none" stroke="url(#shell)" stroke-width="17" stroke-linecap="round"/>
+      <circle cx="-16" cy="-36" r="9.5" fill="url(#shell)" stroke="#08152c" stroke-width="3"/>
+    </g>
+    <rect x="232" y="226" width="48" height="28" rx="12" fill="#12306b"/>
+    <rect x="148" y="98" width="216" height="160" rx="70" fill="url(#shell)" stroke="#08152c" stroke-width="6"/>
+    <circle cx="146" cy="184" r="17" fill="#12306b" stroke="#08152c" stroke-width="4"/>
+    <circle cx="366" cy="184" r="17" fill="#12306b" stroke="#08152c" stroke-width="4"/>
+    <circle cx="146" cy="184" r="7" fill="#4fd8ff"/>
+    <circle cx="366" cy="184" r="7" fill="#4fd8ff"/>
+    <path d="M256 98 Q256 78 256 66" fill="none" stroke="#12306b" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="256" cy="60" r="13" fill="url(#gold)"/>
+    <rect x="180" y="132" width="152" height="94" rx="40" fill="url(#visor)" stroke="#7fb0ff" stroke-opacity="0.28" stroke-width="3"/>
+    <ellipse cx="222" cy="178" rx="11" ry="16" fill="url(#eye)"/>
+    <ellipse cx="290" cy="178" rx="11" ry="16" fill="url(#eye)"/>
+    <circle cx="226" cy="172" r="4" fill="#ffffff"/>
+    <circle cx="294" cy="172" r="4" fill="#ffffff"/>
+    <path d="M238 198 Q256 212 274 198" fill="none" stroke="#9fe9ff" stroke-width="6" stroke-linecap="round"/>
   </g>
 </svg>

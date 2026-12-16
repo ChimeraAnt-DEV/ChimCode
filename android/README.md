@@ -3,15 +3,16 @@
 A native Android app that runs the **entire ChimCode web app offline**, with
 Mochi's voice bridged to the native Android TextToSpeech engine.
 
-**No server. No sign-up fees. No internet required.** The whole curriculum, all
-707 achievements and the full UI ship inside the APK, and your progress is
-saved on the device.
+**No server. No sign-up fees. No internet required.** The whole build-first
+curriculum, all 876 achievements, missions, rank and the full UI ship inside the
+APK. Progress and local accounts are saved on the device.
 
 - Kotlin + AndroidX, `minSdk 24`, `targetSdk 34`
 - Web app bundled under `assets/www` (copied from `frontend/` at build time)
+- Edge-to-edge: transparent system bars and real insets fed into `--safe-*`
 - Native `TextToSpeech` exposed to the page as `window.ChimVoice`
-- Progress and account stored in the WebView's `localStorage`
-- Adaptive launcher icons generated from the shared icon renderer
+- PBKDF2-SHA256 local accounts, multiple profiles per device
+- Adaptive launcher icons generated from the shared vector icon
 - Optional advanced setting to point at a ChimCode server instead
 
 ## Build it yourself
@@ -56,10 +57,33 @@ frontend detects that it is running standalone and switches to its local
 backend, which implements the whole API in the browser and persists to
 `localStorage`. Nothing leaves the device.
 
+The WebView is configured with `allowFileAccess = true` because the bundled app
+is loaded from `file://`. The Gradle `copyWebAssets` task is a `Sync`, so removed
+frontend files do not linger inside the APK. `MainActivity` also handles a
+renderer crash with `onRenderProcessGone` instead of letting the process abort.
+
 An optional **Advanced: server connection** menu (the ⚙ button) lets you point
 at a running ChimCode server instead — see the main README — for a shared
 account across devices. Leave it on *Use offline only* and everything just
 works.
+
+## Test on a virtual phone or tablet
+
+The repository is tested with the Statica skill. Under QEMU TCG a cold boot can
+take 10–15 minutes. Start the emulator detached (`setsid`) and poll
+`adb shell getprop sys.boot_completed`; do not run a blocking boot command under
+a short command timeout or the process group is killed.
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk
+adb -s emulator-5554 install -r -g -t app/build/outputs/apk/debug/app-debug.apk
+adb -s emulator-5554 shell am start -n dev.chimera.chimcode/.MainActivity
+adb -s emulator-5554 exec-out screencap -p > phone.png
+adb -s emulator-5554 logcat -d -b crash
+```
+
+For a tablet profile, create an AVD with the `pixel_tablet` device definition
+and repeat the install/launch/screenshot flow.
 
 ## Regenerate the launcher icons
 

@@ -50,8 +50,13 @@ def _line_of(code: str, index: int) -> int:
     return code.count("\n", 0, index) + 1
 
 
-def _blank_comment_and_strings(line: str) -> str:
-    """Mask comments and string contents so bracket counting ignores them."""
+def _blank_comment_and_strings(line: str, language: str = "python") -> str:
+    """Mask comments and string contents so bracket counting ignores them.
+
+    Comment syntax differs by language. Treating CSS hex colours as Python
+    comments used to hide the closing bracket on every gradient line.
+    """
+    family = _lang_family(language)
     out = []
     i = 0
     in_str = None
@@ -72,7 +77,16 @@ def _blank_comment_and_strings(line: str) -> str:
             out.append(ch)
             i += 1
             continue
-        if ch == "#" or (ch == "/" and i + 1 < len(line) and line[i + 1] == "/"):
+        if family == "markup":
+            if line.startswith("<!--", i) or line.startswith("/*", i):
+                break
+        elif family == "python" or family == "shell":
+            if ch == "#":
+                break
+        elif family == "c_like":
+            if line.startswith("//", i) or line.startswith("/*", i):
+                break
+        elif language == "sql" and line.startswith("--", i):
             break
         out.append(ch)
         i += 1
@@ -87,7 +101,7 @@ def analyze(language: str, code: str) -> list[dict[str, Any]]:
     typos = TYPO_MAP.get(language, {})
 
     for lineno, raw in enumerate(lines, start=1):
-        masked = _blank_comment_and_strings(raw)
+        masked = _blank_comment_and_strings(raw, language)
         stripped = raw.strip()
 
         # Unbalanced quotes on a line.
@@ -161,7 +175,7 @@ def _unbalanced(code: str, lines: list[str], language: str) -> list[dict[str, An
     issues: list[dict[str, Any]] = []
     stack: list[tuple[str, int]] = []
     for lineno, raw in enumerate(lines, start=1):
-        masked = _blank_comment_and_strings(raw)
+        masked = _blank_comment_and_strings(raw, language)
         for col, ch in enumerate(masked, start=1):
             if ch in BRACKETS:
                 stack.append((ch, lineno))

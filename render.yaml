@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: chimcode
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: CHIMCODE_ENV
+        value: production
+      - key: CHIMCODE_SECRET_KEY
+        generateValue: true
+      - key: CHIMCODE_DATA_DIR
+        value: /data
+    disk:
+      name: chimcode-data
+      mountPath: /data
+      sizeGB: 1

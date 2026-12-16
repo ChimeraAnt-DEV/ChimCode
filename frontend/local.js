@@ -1,18 +1,18 @@
 /* ============================================================
-   ChimCode local backend.
+   ChimCode offline backend v2.
 
-   Implements the whole API in the browser so the app needs no
-   server at all. Progress, achievements, cosmetics and the
-   account are persisted in localStorage. The shared curriculum,
-   achievement and shop data come from window.CHIMDATA (generated
-   from the Python source of truth).
+   Real local accounts with PBKDF2 password hashes, multiple profiles
+   per device, progress, rank evidence, missions, achievements and a
+   cloud sync snapshot. Persists to localStorage. No server required.
    ============================================================ */
 (function () {
-  const KEY = "chimcode_local_v1";
+  const KEY = "chimcode_v2";
+  const LEGACY_KEY = "chimcode_local_v1";
   const D = window.CHIMDATA;
   const E = window.ChimEngine;
+  const C = window.ChimCrypto;
+  const PBKDF2_ROUNDS = 60000;
 
-  // ------------------------------------------------------------- catalogue
   const LANG_INDEX = {};
   const LESSON_INDEX = {};
   D.languages.forEach((lang) => {
@@ -23,46 +23,60 @@
   D.achievements.forEach((a) => { ACH_INDEX[a.id] = a; });
   const ITEM_INDEX = {};
   D.shop.items.forEach((i) => { ITEM_INDEX[i.id] = i; });
-  const CATEGORY_META = D.achCategoryMeta;
+  const MISSION_INDEX = {};
+  (D.missions || []).forEach((m) => { MISSION_INDEX[m.id] = m; });
+  const RANKS = (D.rank && D.rank.ranks) || [];
+  const RANK_LEVELS = (D.rank && D.rank.levels) || {};
 
-  const ACH_ACHIEVEMENTS = {
-    xp: "xp", books_earned: "books_earned", books_spent: "books_spent",
-    lessons_completed: "lessons_completed", perfect_scores: "perfect_scores",
-    minutes: "minutes", languages_started: "languages_started",
-    challenges_completed: "challenges_completed", quiz_correct: "quiz_correct",
-    hints_used: "hints_used", bot_helps: "bot_helps", super_days: "super_days",
-    super_minutes: "super_minutes", cosmetics_owned: "cosmetics_owned",
-    friends: "friends", followers: "followers", following: "following",
-    profile_edits: "profile_edits", night_sessions: "night_sessions",
-    morning_sessions: "morning_sessions", no_hint_lessons: "no_hint_lessons",
-    streak: "streak", achievements_earned: "achievements_earned", is_public: "is_public",
-  };
+  const now = () => Math.floor(Date.now() / 1000);
+  const uid = () => Math.random().toString(36).slice(2, 12);
 
-  // ------------------------------------------------------------- state
   function blank() {
+    return { version: 2, accounts: {}, session: null, token: "", createdAt: now() };
+  }
+
+  function blankAccount(username, email) {
     return {
-      user: null,
+      username,
+      email: email || "",
+      salt: "",
+      hash: "",
+      algo: "pbkdf2-sha256",
+      iterations: 0,
+      createdAt: now(),
+      lastSeen: now(),
+      profile: {
+        pfp: "chim-01", pfpColor: "#2f7bff", bio: "", public: true,
+        accent: "blue", banner: "banner-grid", title: "",
+      },
+      books: 120,
+      xp: 0,
+      streak: 0,
+      streakDay: null,
+      activeDays: [],
+      superUntil: 0,
       progress: {},
       achievements: {},
-      inventory: [],
+      inventory: D.starterItems.slice(),
       equipped: {},
-      stats: {},
-      superUntil: 0,
+      stats: { books_earned: 120 },
+      rank: { points: 0, id: "explorer", history: [], results: [], demotions: 0, growth: {}, calibration: null },
+      missions: {},
       activity: [],
       friends: [],
       following: [],
+      missionDayKeys: [],
+      missionWeekKeys: [],
       onboarded: false,
       onboarding: null,
-      lastDay: "",
-      streakDay: null,
-      activeDays: [],
+      settings: { sound: true, motion: true, editorSize: 14 },
     };
   }
 
   let S = blank();
 
   function persist() {
-    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage full/blocked */ }
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage full */ }
   }
 
   function load() {
@@ -70,10 +84,678 @@
       const raw = localStorage.getItem(KEY);
       if (raw) S = Object.assign(blank(), JSON.parse(raw));
     } catch (e) { S = blank(); }
+    if (!S.accounts || typeof S.accounts !== "object") S.accounts = {};
+    if (S.session && !S.accounts[S.session]) S.session = null;
+    migrateLegacy();
   }
 
-  // ------------------------------------------------------------- seeded community
-  const NOW = Math.floor(Date.now() / 1000);
+  function migrateLegacy() {
+    try {
+      if (Object.keys(S.accounts).length) return;
+      const raw = localStorage.getItem(LEGACY_KEY);
+      if (!raw) return;
+      const old = JSON.parse(raw);
+      if (!old || !old.user || !old.user.username) return;
+      const a = blankAccount(old.user.username, old.user.email || "");
+      a.profile = {
+        pfp: old.user.pfp || "chim-01",
+        pfpColor: old.user.pfpColor || "#2f7bff",
+        bio: old.user.bio || "",
+        public: old.user.public !== false,
+        accent: "blue", banner: "banner-grid", title: "",
+      };
+      a.books = old.user.books != null ? old.user.books : 120;
+      a.xp = old.user.xp || 0;
+      a.streak = old.user.streak || 0;
+      a.streakDay = old.streakDay;
+      a.activeDays = old.activeDays || [];
+      a.superUntil = old.superUntil || 0;
+      a.progress = old.progress || {};
+      a.achievements = old.achievements || {};
+      a.inventory = old.inventory && old.inventory.length ? old.inventory : D.starterItems.slice();
+      a.equipped = old.equipped || {};
+      a.stats = old.stats || { books_earned: 120 };
+      a.friends = old.friends || [];
+      a.following = old.following || [];
+      a.onboarded = !!old.onboarded;
+      a.onboarding = old.onboarding || null;
+      a.activity = old.activity || [];
+      a.legacy = true;
+      S.accounts[a.username.toLowerCase()] = a;
+      S.session = a.username.toLowerCase();
+      persist();
+    } catch (e) { /* ignore malformed legacy data */ }
+  }
+
+  function account() {
+    return S.session ? S.accounts[S.session] : null;
+  }
+
+  function requireAccount() {
+    const a = account();
+    if (!a) throw httpError(401, "Not authenticated");
+    return a;
+  }
+
+  function findAccount(login) {
+    const key = String(login || "").trim().toLowerCase();
+    if (!key) return null;
+    if (S.accounts[key]) return S.accounts[key];
+    return Object.values(S.accounts).find((a) => (a.email || "").toLowerCase() === key) || null;
+  }
+
+  function httpError(status, detail) {
+    const e = new Error(detail);
+    e.status = status;
+    return e;
+  }
+
+  function normalise(code) {
+    return String(code || "").replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").trim();
+  }
+
+  // ------------------------------------------------------------ passwords
+  async function setPassword(a, password) {
+    a.salt = C.randomHex(16);
+    a.iterations = PBKDF2_ROUNDS;
+    a.hash = await C.derive(password, a.salt, a.iterations);
+    a.algo = "pbkdf2-sha256";
+  }
+
+  async function verifyPassword(a, password) {
+    if (!a.hash) return true;
+    const candidate = await C.derive(password, a.salt, a.iterations || PBKDF2_ROUNDS);
+    return candidate === a.hash;
+  }
+
+  // ------------------------------------------------------------ time helpers
+  function dayKey(ts) {
+    const d = new Date((ts || Date.now()) * 1000);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+
+  function dayIndex(ts) {
+    const d = new Date((ts || Date.now()) * 1000);
+    return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000);
+  }
+
+  function weekKey(ts) {
+    const d = new Date((ts || Date.now()) * 1000);
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const dayNum = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+    const week = Math.ceil((((t - yearStart) / 86400000) + 1) / 7);
+    return t.getUTCFullYear() + "-W" + String(week).padStart(2, "0");
+  }
+
+  function periodKey(cadence, ts) {
+    if (cadence === "daily") return "d:" + dayKey(ts);
+    if (cadence === "weekly") return "w:" + weekKey(ts);
+    return "s:" + Math.floor(dayIndex(ts) / 90);
+  }
+
+  function periodSeed(cadence, ts) {
+    if (cadence === "daily") return dayIndex(ts);
+    if (cadence === "weekly") return Math.floor(dayIndex(ts) / 7);
+    return Math.floor(dayIndex(ts) / 90);
+  }
+
+  // ------------------------------------------------------------ rank
+  function rankMeta(id) {
+    return RANKS.find((r) => r.id === id) || RANKS[0] || { id: "explorer", name: "Explorer", minPoints: 0 };
+  }
+
+  function rankIndex(id) {
+    const i = RANKS.findIndex((r) => r.id === id);
+    return i < 0 ? 0 : i;
+  }
+
+  function rankFor(points) {
+    let current = RANKS[0] || { id: "explorer", name: "Explorer", minPoints: 0 };
+    RANKS.forEach((r) => { if (points >= r.minPoints) current = r; });
+    return current;
+  }
+
+  function rankPayload(a) {
+    const points = a ? a.rank.points : 0;
+    const current = rankFor(points);
+    const next = RANKS.find((r) => r.minPoints > points) || null;
+    let pct = 100;
+    if (next) {
+      const span = next.minPoints - current.minPoints;
+      pct = span <= 0 ? 100 : Math.max(0, Math.min(100, Math.round(((points - current.minPoints) / span) * 100)));
+    }
+    return {
+      points,
+      rank: current,
+      next,
+      progress: pct,
+      ranks: RANKS,
+      history: a ? a.rank.history.slice(0, 20) : [],
+      results: a ? a.rank.results.slice(-10) : [],
+      demotions: a ? a.rank.demotions || 0 : 0,
+      calibration: a ? a.rank.calibration || null : null,
+    };
+  }
+
+  function evidencePoints(level, score, hintsUsed, attempts, challenge, atRank) {
+    const base = RANK_LEVELS[level] || 10;
+    const quality = Math.max(0, Math.min(1, score / 100));
+    const hintFactor = hintsUsed ? Math.max(0.55, 1 - hintsUsed * 0.15) : 1;
+    const attemptFactor = attempts <= 1 ? 1 : Math.max(0.7, 1 - (attempts - 1) * 0.06);
+    const resilience = score >= 100 ? Math.min(8, Math.max(0, attempts - 1) * 2) : 0;
+    let value = base * quality * hintFactor * attemptFactor;
+    if (challenge) value *= 1.35;
+    if (!atRank) value *= (D.rank && D.rank.belowRankFactor) || 0.35;
+    return Math.round(value + resilience);
+  }
+
+  function evaluateRank(a, report, lesson, opts) {
+    const r = a.rank;
+    const before = r.id;
+    const atRank = rankIndex(lesson.rank) >= rankIndex(r.id);
+    if (report.passed) {
+      r.results.push(true);
+      if (opts.firstPass) {
+        const pts = evidencePoints(lesson.level, report.score, opts.hintsUsed, opts.attempts, opts.challenge, atRank);
+        r.points += pts;
+        r.history.unshift({
+          at: now(), points: pts, lesson: lesson.id, title: lesson.title,
+          kind: opts.challenge ? "challenge" : "lesson",
+        });
+        r.history = r.history.slice(0, 80);
+      }
+    } else {
+      r.results.push(false);
+      if (opts.prevBest > 0 && report.score > opts.prevBest) {
+        const used = r.growth[lesson.id] || 0;
+        if (used < 3) { r.points += 1; r.growth[lesson.id] = used + 1; }
+      }
+    }
+    r.results = r.results.slice(-20);
+    r.id = rankFor(r.points).id;
+
+    if (r.id !== "explorer") {
+      const last = r.results.slice(-10);
+      const fails = last.filter((x) => !x).length;
+      const rate = last.length ? last.filter((x) => x).length / last.length : 1;
+      if (last.length >= 8 && fails >= 6 && rate < 0.35) {
+        const down = RANKS[Math.max(0, rankIndex(r.id) - 1)];
+        r.id = down.id;
+        r.points = Math.max(down.minPoints, r.points - 60);
+        r.demotions = (r.demotions || 0) + 1;
+        r.results = [];
+      }
+    }
+
+    if (r.id !== before) {
+      const up = rankIndex(r.id) > rankIndex(before);
+      logActivity(a, "rank", (up ? "reached " : "recalibrated to ") + rankMeta(r.id).name);
+    }
+    return { before, after: r.id, promoted: rankIndex(r.id) > rankIndex(before), atRank, payload: rankPayload(a) };
+  }
+
+  // ------------------------------------------------------------ missions
+  function activeFor(cadence, ts) {
+    const pool = (D.missions || []).filter((m) => m.cadence === cadence);
+    if (!pool.length) return [];
+    const offset = (D.missionCadences || []).indexOf(cadence);
+    const start = (periodSeed(cadence, ts) * (offset + 3)) % pool.length;
+    const count = Math.min(D.missionPerCadence || 3, pool.length);
+    return Array.from({ length: count }, (_, i) => pool[(start + i) % pool.length]);
+  }
+
+  function ensureMissions(a, ts) {
+    const stamp = ts || Date.now();
+    (D.missionCadences || []).forEach((cadence) => {
+      const key = periodKey(cadence, stamp);
+      if (!a.missions[key]) {
+        a.missions[key] = {
+          cadence, key, active: activeFor(cadence, stamp).map((m) => m.id),
+          progress: {}, claimed: {}, languages: [],
+        };
+      }
+    });
+    const keys = Object.keys(a.missions).sort();
+    while (keys.length > 40) {
+      delete a.missions[keys.shift()];
+    }
+  }
+
+  function challengedCount(a) {
+    return Object.values(a.progress).filter((p) => p.status === "challenged").length;
+  }
+
+  function studioRows(a) {
+    return Object.values(a.progress).filter((p) => {
+      const lesson = LESSON_INDEX[p.lesson_id];
+      return lesson && String(lesson.id).indexOf("studio-") === 0 && (p.status === "completed" || p.status === "challenged");
+    });
+  }
+
+  function studioLangs(a) {
+    return new Set(studioRows(a).map((p) => p.language)).size;
+  }
+
+  function missionValue(a, entry, mission) {
+    switch (mission.metric) {
+      case "streak": return a.streak || 0;
+      case "rank_points": return a.rank.points || 0;
+      case "achievements": return Object.keys(a.achievements).length;
+      case "challenges_completed": return challengedCount(a);
+      case "studio_builds": return studioRows(a).length;
+      case "studio_langs": return studioLangs(a);
+      case "studio_nohint": return studioRows(a).filter((p) => p.no_hints).length;
+      case "preview_runs": return a.stats.preview_runs || 0;
+      case "mistakes_fixed": return a.stats.mistakes_fixed || 0;
+      case "lines_passed": return a.stats.lines_passed || 0;
+      case "mission_days": return a.stats.mission_days || 0;
+      case "mission_weeks": return a.stats.mission_weeks || 0;
+      case "languages_week": return (entry.languages || []).length;
+      default: return entry.progress[mission.id] || 0;
+    }
+  }
+
+  function bumpMission(a, metric, amount, meta) {
+    ensureMissions(a);
+    (D.missionCadences || []).forEach((cadence) => {
+      const entry = a.missions[periodKey(cadence)];
+      if (!entry) return;
+      entry.active.forEach((id) => {
+        const mission = MISSION_INDEX[id];
+        if (!mission || mission.metric !== metric) return;
+        entry.progress[id] = (entry.progress[id] || 0) + (amount || 0);
+      });
+      if (meta && meta.language && entry.languages.indexOf(meta.language) < 0) {
+        entry.languages.push(meta.language);
+      }
+    });
+  }
+
+  function missionsPayload(a) {
+    ensureMissions(a);
+    const out = [];
+    (D.missionCadences || []).forEach((cadence) => {
+      const key = periodKey(cadence);
+      const entry = a.missions[key];
+      if (!entry) return;
+      entry.active.forEach((id) => {
+        const m = MISSION_INDEX[id];
+        if (!m) return;
+        const raw = missionValue(a, entry, m);
+        out.push(Object.assign({}, m, {
+          progress: Math.min(raw, m.target),
+          raw,
+          complete: raw >= m.target,
+          claimed: !!entry.claimed[id],
+          period: key,
+        }));
+      });
+    });
+    return {
+      missions: out,
+      counts: {
+        daily: out.filter((m) => m.cadence === "daily").length,
+        weekly: out.filter((m) => m.cadence === "weekly").length,
+        season: out.filter((m) => m.cadence === "season").length,
+        claimable: out.filter((m) => m.complete && !m.claimed).length,
+      },
+    };
+  }
+
+  function claimMission(a, id) {
+    ensureMissions(a);
+    let found = null;
+    let entry = null;
+    Object.keys(a.missions).forEach((key) => {
+      const e = a.missions[key];
+      if (e.active.indexOf(id) >= 0 && !found) { found = e; entry = e; }
+    });
+    if (!found) throw httpError(404, "That mission is not active.");
+    const m = MISSION_INDEX[id];
+    if (!m) throw httpError(404, "Unknown mission.");
+    if (found.claimed[id]) throw httpError(409, "Mission already claimed.");
+    const value = missionValue(a, found, m);
+    if (value < m.target) throw httpError(400, "Mission is not complete yet.");
+    found.claimed[id] = now();
+    a.books += m.books;
+    a.xp += m.xp;
+    bump(a, "books_earned", m.books);
+    bump(a, "xp", m.xp);
+    bump(a, "missions_claimed", 1);
+    const dk = dayKey();
+    if (a.missionDayKeys.indexOf(dk) < 0) a.missionDayKeys.push(dk);
+    a.stats.mission_days = a.missionDayKeys.length;
+    if (found.cadence === "weekly" && found.active.every((x) => found.claimed[x])) {
+      const wk = weekKey();
+      if (a.missionWeekKeys.indexOf(wk) < 0) a.missionWeekKeys.push(wk);
+      a.stats.mission_weeks = a.missionWeekKeys.length;
+    }
+    logActivity(a, "mission", "claimed " + m.title);
+    const newly = evaluateAchievements(a);
+    persist();
+    return { claimed: true, books: m.books, xp: m.xp, newAchievements: newly, missions: missionsPayload(a), me: publicMe(a) };
+  }
+
+  // ------------------------------------------------------------ stats
+  function bump(a, key, amount) {
+    a.stats[key] = (a.stats[key] || 0) + (amount === undefined ? 1 : amount);
+  }
+
+  function logActivity(a, kind, detail) {
+    a.activity.unshift({ kind, detail, created_at: now() });
+    a.activity = a.activity.slice(0, 40);
+  }
+
+  function checkDailyStreak(a) {
+    const today = dayIndex();
+    const last = a.streakDay;
+    let advanced = false;
+    if (last === undefined || last === null) {
+      a.streakDay = today;
+      if (!a.streak) a.streak = 1;
+    } else if (today === last) {
+      // already counted
+    } else if (today === last + 1) {
+      a.streak = (a.streak || 0) + 1;
+      a.streakDay = today;
+      advanced = true;
+    } else {
+      a.streak = 1;
+      a.streakDay = today;
+      advanced = true;
+    }
+    const key = dayKey();
+    if (a.activeDays.indexOf(key) < 0) a.activeDays.push(key);
+    persist();
+    return { advanced, streak: a.streak };
+  }
+
+  function perLang(a) {
+    const out = {};
+    Object.keys(a.progress).forEach((id) => {
+      const p = a.progress[id];
+      if (p.status === "completed" || p.status === "challenged") {
+        out[p.language] = (out[p.language] || 0) + 1;
+      }
+    });
+    return out;
+  }
+
+  function perLangLevel(a) {
+    const out = {};
+    Object.keys(a.progress).forEach((id) => {
+      const p = a.progress[id];
+      if (p.status !== "completed" && p.status !== "challenged") return;
+      const lesson = LESSON_INDEX[id];
+      if (!lesson) return;
+      const key = lesson.language + ":" + lesson.level;
+      out[key] = (out[key] || 0) + 1;
+    });
+    return out;
+  }
+
+  function perLangStat(a, kind) {
+    const out = {};
+    Object.keys(a.progress).forEach((id) => {
+      const p = a.progress[id];
+      if (p.status !== "completed" && p.status !== "challenged") return;
+      const lang = p.language;
+      const aced = p.best_score >= 100;
+      const challenged = p.status === "challenged";
+      if (kind === "aces" && aced) out[lang] = (out[lang] || 0) + 1;
+      if (kind === "challenges" && challenged) out[lang] = (out[lang] || 0) + 1;
+      if (kind === "mastered" && aced && challenged) out[lang] = (out[lang] || 0) + 1;
+      if (kind === "nohints" && p.no_hints) out[lang] = (out[lang] || 0) + 1;
+    });
+    return out;
+  }
+
+  function perLevelStat(a, kind) {
+    const out = {};
+    Object.keys(a.progress).forEach((id) => {
+      const p = a.progress[id];
+      if (p.status !== "completed" && p.status !== "challenged") return;
+      const lesson = LESSON_INDEX[id];
+      if (!lesson) return;
+      const key = lesson.language + ":" + lesson.level;
+      if (kind === "aces" && p.best_score >= 100) out[key] = (out[key] || 0) + 1;
+      if (kind === "challenges" && p.status === "challenged") out[key] = (out[key] || 0) + 1;
+    });
+    return out;
+  }
+
+  function derivedStats(a) {
+    const completed = Object.values(a.progress).filter((p) => p.status === "completed" || p.status === "challenged");
+    const perfect = completed.filter((p) => p.best_score >= 100).length;
+    const minutes = completed.reduce((sum, p) => sum + ((LESSON_INDEX[p.lesson_id] && LESSON_INDEX[p.lesson_id].minutes) || 0), 0);
+    const langs = new Set(Object.keys(a.progress).map((id) => a.progress[id].language));
+    const challenges = Object.values(a.progress).filter((p) => p.status === "challenged").length;
+    const pl = perLang(a);
+    const base = Object.assign({}, a.stats);
+    base.lessons_completed = completed.length;
+    base.perfect_scores = perfect;
+    base.minutes = minutes;
+    base.languages_started = langs.size;
+    base.challenges_completed = challenges;
+    base.cosmetics_owned = a.inventory.filter((id) => ITEM_INDEX[id] && ITEM_INDEX[id].price > 0).length;
+    base.followers = 0;
+    base.following = a.following.length;
+    base.friends = a.friends.length;
+    base.achievements_earned = Object.keys(a.achievements).length;
+    base.streak = a.streak || 0;
+    base.xp = a.xp || 0;
+    base.is_public = a.profile.public ? 1 : 0;
+    base.active_days = (a.activeDays || []).length;
+    base.rank_points = a.rank.points || 0;
+    base.studio_builds = studioRows(a).length;
+    base.studio_langs = studioLangs(a);
+    base.studio_nohint = studioRows(a).filter((p) => p.no_hints).length;
+    base.langs_with_ten = Object.keys(LANG_INDEX).filter((l) => (pl[l] || 0) >= 10).length;
+    base.min_lessons_all_langs = Math.min.apply(null, Object.keys(LANG_INDEX).map((l) => pl[l] || 0));
+    return base;
+  }
+
+  function metric(a, name, scope, stats) {
+    if (name === "completed_lesson") {
+      const p = a.progress[scope];
+      return p && (p.status === "completed" || p.status === "challenged") ? 1 : 0;
+    }
+    if (name === "aced_lesson") {
+      const p = a.progress[scope];
+      return p && p.best_score >= 100 ? 1 : 0;
+    }
+    if (name === "challenged_lesson") {
+      const p = a.progress[scope];
+      return p && p.status === "challenged" ? 1 : 0;
+    }
+    if (name === "no_hint_lesson") {
+      const p = a.progress[scope];
+      return p && p.no_hints ? 1 : 0;
+    }
+    if (name === "mastered_lesson") {
+      const p = a.progress[scope];
+      return p && p.best_score >= 100 && p.status === "challenged" ? 1 : 0;
+    }
+    if (name === "first_try_lesson") {
+      const p = a.progress[scope];
+      return p && p.attempts === 1 && p.best_score > 0 ? 1 : 0;
+    }
+    if (name === "perfect_nohint_lesson") {
+      const p = a.progress[scope];
+      return p && p.best_score >= 100 && p.no_hints ? 1 : 0;
+    }
+    if (name === "lessons_in") return perLang(a)[scope] || 0;
+    if (name === "aces_in") return perLangStat(a, "aces")[scope] || 0;
+    if (name === "challenges_in") return perLangStat(a, "challenges")[scope] || 0;
+    if (name === "mastered_in") return perLangStat(a, "mastered")[scope] || 0;
+    if (name === "nohint_in") return perLangStat(a, "nohints")[scope] || 0;
+    if (name === "lessons_in_level") return perLangLevel(a)[scope] || 0;
+    if (name === "aces_in_level") return perLevelStat(a, "aces")[scope] || 0;
+    if (name === "challenges_in_level") return perLevelStat(a, "challenges")[scope] || 0;
+    return stats[name] || 0;
+  }
+
+  function evaluateAchievements(a) {
+    const stats = derivedStats(a);
+    const newly = [];
+    D.achievements.forEach((ach) => {
+      if (a.achievements[ach.id]) return;
+      if (metric(a, ach.metric, ach.scope, stats) >= ach.target) {
+        a.achievements[ach.id] = now();
+        stats.achievements_earned = Object.keys(a.achievements).length;
+        a.books += Math.floor((D.rarityPoints[ach.rarity] || 5) / 5);
+        a.stats.books_earned = (a.stats.books_earned || 0) + Math.floor((D.rarityPoints[ach.rarity] || 5) / 5);
+        newly.push(ach);
+      }
+    });
+    return newly;
+  }
+
+  function equippedFor(a) {
+    const eq = Object.assign({}, a.equipped);
+    D.storeSlots.forEach((slot) => {
+      if (!eq[slot]) {
+        eq[slot] = D.starterItems.find((id) => ITEM_INDEX[id] && ITEM_INDEX[id].slot === slot) || "";
+      }
+    });
+    return eq;
+  }
+
+  function publicMe(a) {
+    return {
+      id: "me",
+      username: a.username,
+      email: a.email,
+      pfp: a.profile.pfp,
+      pfpColor: a.profile.pfpColor,
+      bio: a.profile.bio,
+      public: a.profile.public,
+      accent: a.profile.accent,
+      banner: a.profile.banner,
+      title: a.profile.title,
+      books: a.books,
+      xp: a.xp,
+      streak: a.streak,
+      activeDays: a.activeDays,
+      streakDay: a.streakDay,
+      achievements: Object.keys(a.achievements).length,
+      online: true,
+      superUntil: a.superUntil,
+      superActive: a.superUntil > now(),
+      equipped: equippedFor(a),
+      joined: a.createdAt,
+      rank: rankPayload(a),
+      rankId: a.rank.id,
+      rankPoints: a.rank.points,
+      onboarded: a.onboarded,
+      onboarding: a.onboarding,
+      settings: a.settings,
+      missions: missionsPayload(a).counts,
+      inventory: a.inventory.slice(),
+      legacy: !!a.legacy,
+      hasPassword: !!a.hash,
+    };
+  }
+
+  // ------------------------------------------------------------ learning
+  function submitLesson(b, isChallenge) {
+    const a = requireAccount();
+    const lesson = LESSON_INDEX[b.lesson_id];
+    if (!lesson) throw httpError(404, "Unknown lesson");
+    const code = b.code || "";
+    const report = E.grade(lesson, code);
+    const prev = a.progress[lesson.id] || {};
+    const attempts = (prev.attempts || 0) + 1;
+    const hintsUsed = Number(b.hints_used) || 0;
+    const atRank = rankIndex(lesson.rank) >= rankIndex(a.rank.id);
+    const firstLessonPass = report.passed && !isChallenge && !prev.lesson_paid;
+    const firstChallengePass = report.passed && isChallenge && !prev.challenge_paid;
+
+    let challengeValid = true;
+    if (isChallenge) {
+      const norm = normalise(code);
+      challengeValid = norm.length > 0 &&
+        norm !== normalise(lesson.challengeStarter || "") &&
+        norm !== normalise(lesson.example || "") &&
+        norm !== normalise(lesson.starter || "");
+    }
+    const firstPass = report.passed && challengeValid && (isChallenge ? firstChallengePass : firstLessonPass);
+    const status = report.passed ? (isChallenge ? "challenged" : "completed") : (prev.status || "in_progress");
+    const best = Math.max(report.score, prev.best_score || 0);
+    const studio = String(lesson.id).indexOf("studio-") === 0;
+
+    a.progress[lesson.id] = {
+      lesson_id: lesson.id,
+      language: lesson.language,
+      status,
+      best_score: best,
+      updated_at: now(),
+      lesson_paid: !!prev.lesson_paid || (report.passed && !isChallenge && challengeValid),
+      challenge_paid: !!prev.challenge_paid || (report.passed && isChallenge && challengeValid),
+      no_hints: (prev.no_hints ? 1 : 0) || (report.passed && !hintsUsed ? 1 : 0),
+      attempts,
+      minutes: (prev.minutes || 0) + (firstPass ? lesson.minutes : 0),
+      studio,
+    };
+
+    if (hintsUsed) bump(a, "hints_used", hintsUsed);
+    else if (report.passed) bump(a, "no_hint_lessons", 1);
+    if (b.quiz_correct) bump(a, "quiz_correct", b.quiz_correct);
+    const hour = new Date().getHours();
+    if (hour < 5) bump(a, "night_sessions", 1);
+    else if (hour < 7) bump(a, "morning_sessions", 1);
+
+    const reward = { books: 0, xp: 0, repeated: false, needsChange: false, newAchievements: [] };
+    if (report.passed && !challengeValid) {
+      reward.needsChange = true;
+    } else if (firstPass) {
+      if (isChallenge) {
+        reward.books = 45;
+        reward.xp = 120;
+        logActivity(a, "challenge", "beat the challenge for " + lesson.title);
+      } else {
+        reward.books = 20 + lesson.minutes;
+        reward.xp = 50 + lesson.minutes * 5;
+        logActivity(a, "lesson", "completed " + lesson.title);
+      }
+      a.books += reward.books;
+      a.xp += reward.xp;
+      bump(a, "books_earned", reward.books);
+      bump(a, "xp", reward.xp);
+    } else if (report.passed) {
+      reward.repeated = true;
+    }
+
+    const rankResult = evaluateRank(a, report, lesson, {
+      firstPass, hintsUsed, attempts, challenge: isChallenge, prevBest: prev.best_score || 0,
+    });
+
+    if (firstPass) {
+      if (atRank) bumpMission(a, "lessons_at_rank", 1);
+      if (!hintsUsed) bumpMission(a, "nohint_today", 1);
+      if (isChallenge) bumpMission(a, "challenges_today", 1);
+      if (report.score >= 100 && !hintsUsed) bumpMission(a, "perfect_nohint_week", 1);
+      if (lesson.level === "advanced" || lesson.level === "expert") bumpMission(a, "hard_lessons_week", 1);
+      bumpMission(a, "minutes_week", lesson.minutes || 0);
+      bumpMission(a, "lines_passed", code.split("\n").filter((l) => l.trim()).length);
+      bumpMission(a, "languages_week", 0, { language: lesson.language });
+    }
+
+    const newly = evaluateAchievements(a);
+    reward.newAchievements = newly;
+    persist();
+    return Object.assign(report, {
+      rewards: reward,
+      newAchievements: newly,
+      rank: rankPayload(a),
+      rankChange: rankResult,
+      missions: missionsPayload(a),
+    });
+  }
+
+  // ------------------------------------------------------------ community seed
   const SEED = [
     { username: "nova_dev", pfp: "ava-void", pfpColor: "#6d28d9", xp: 48200, streak: 61, achievements: 289, online: true, bio: "Rust + Go. Building servers that never sleep.", followers: 214 },
     { username: "pixel_ada", pfp: "ava-prism", pfpColor: "#f472b6", xp: 41100, streak: 44, achievements: 251, online: true, bio: "First programmer energy. Python main.", followers: 188 },
@@ -99,416 +781,335 @@
       id: "seed:" + u.username, username: u.username, pfp: u.pfp, pfpColor: u.pfpColor,
       bio: u.bio, xp: u.xp, streak: u.streak, achievements: u.achievements, online: u.online,
       followers: u.followers, public: true, superActive: false, equipped: {}, seed: true,
+      rankId: rankFor(Math.round(u.xp / 30)).id, rank: { rank: rankFor(Math.round(u.xp / 30)) },
     };
   }
 
-  // ------------------------------------------------------------- helpers
-  function uid() { return Math.random().toString(36).slice(2, 10); }
-
-  function dayKey(ts) {
-    const d = new Date((ts || Date.now()) * 1000);
-    return d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
-  }
-
-  function dayIndex(ts) {
-    const d = new Date((ts || Date.now()) * 1000);
-    return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000);
-  }
-
-  // The streak advances once per calendar day, when the user shows up — not
-  // per lesson. Missing a full day resets it to 1.
-  function checkDailyStreak() {
-    if (!S.user) return { advanced: false, streak: 0 };
-    const today = dayIndex();
-    const last = S.streakDay;
-    let advanced = false;
-    if (last === undefined || last === null) {
-      S.streakDay = today;
-      if (!S.user.streak) S.user.streak = 1;
-    } else if (today === last) {
-      // already counted today
-    } else if (today === last + 1) {
-      S.user.streak = (S.user.streak || 0) + 1;
-      S.streakDay = today;
-      advanced = true;
-    } else {
-      S.user.streak = 1;
-      S.streakDay = today;
-      advanced = true;
-    }
-    // Track distinct active days for the "days active" achievements.
-    S.activeDays = S.activeDays || [];
-    const key = dayKey();
-    if (S.activeDays.indexOf(key) < 0) S.activeDays.push(key);
-    persist();
-    return { advanced, streak: S.user.streak };
-  }
-
-  function bump(key, amount) {
-    S.stats[key] = (S.stats[key] || 0) + (amount === undefined ? 1 : amount);
-  }
-
-  function addBooks(n) {
-    S.user.books += n;
-    if (n > 0) bump("books_earned", n);
-    else if (n < 0) bump("books_spent", -n);
-  }
-
-  function logActivity(kind, detail) {
-    S.activity.unshift({ kind, detail, created_at: Math.floor(Date.now() / 1000) });
-    S.activity = S.activity.slice(0, 40);
-  }
-
-  function equippedFor() {
-    const eq = Object.assign({}, S.equipped);
-    D.storeSlots.forEach((slot) => {
-      if (!eq[slot]) eq[slot] = D.starterItems.find((id) => ITEM_INDEX[id] && ITEM_INDEX[id].slot === slot) || "";
-    });
-    return eq;
-  }
-
-  function publicMe() {
+  // ------------------------------------------------------------ sync
+  function snapshot(a) {
     return {
-      id: "me", username: S.user.username, pfp: S.user.pfp, pfpColor: S.user.pfpColor,
-      bio: S.user.bio, books: S.user.books, xp: S.user.xp, streak: S.user.streak,
-      achievements: Object.keys(S.achievements).length, online: true, public: S.user.public,
-      superUntil: S.superUntil, superActive: S.superUntil > Math.floor(Date.now() / 1000),
-      equipped: equippedFor(), joined: S.user.createdAt,
+      version: 2,
+      username: a.username,
+      profile: a.profile,
+      books: a.books,
+      xp: a.xp,
+      streak: a.streak,
+      streakDay: a.streakDay,
+      activeDays: a.activeDays,
+      superUntil: a.superUntil,
+      progress: a.progress,
+      achievements: a.achievements,
+      inventory: a.inventory,
+      equipped: a.equipped,
+      stats: a.stats,
+      rank: a.rank,
+      missions: a.missions,
+      missionDayKeys: a.missionDayKeys,
+      missionWeekKeys: a.missionWeekKeys,
+      onboarded: a.onboarded,
+      onboarding: a.onboarding,
+      createdAt: a.createdAt,
     };
   }
 
-  // ------------------------------------------------------------- achievements
-  function perLang() {
-    const out = {};
-    Object.keys(S.progress).forEach((id) => {
-      const p = S.progress[id];
-      if (p.status === "completed" || p.status === "challenged") {
-        out[p.language] = (out[p.language] || 0) + 1;
-      }
+  function mergeSnapshot(a, snap) {
+    if (!snap || typeof snap !== "object") throw httpError(400, "Invalid snapshot");
+    if (snap.profile) a.profile = Object.assign({}, a.profile, snap.profile);
+    a.books = Math.max(a.books || 0, Number(snap.books) || 0);
+    a.xp = Math.max(a.xp || 0, Number(snap.xp) || 0);
+    a.streak = Math.max(a.streak || 0, Number(snap.streak) || 0);
+    a.superUntil = Math.max(a.superUntil || 0, Number(snap.superUntil) || 0);
+    a.onboarded = a.onboarded || !!snap.onboarded;
+    a.onboarding = a.onboarding || snap.onboarding || null;
+    (snap.activeDays || []).forEach((d) => { if (a.activeDays.indexOf(d) < 0) a.activeDays.push(d); });
+    (snap.missionDayKeys || []).forEach((d) => { if (a.missionDayKeys.indexOf(d) < 0) a.missionDayKeys.push(d); });
+    (snap.missionWeekKeys || []).forEach((d) => { if (a.missionWeekKeys.indexOf(d) < 0) a.missionWeekKeys.push(d); });
+    Object.keys(snap.progress || {}).forEach((id) => {
+      const remote = snap.progress[id];
+      const local = a.progress[id];
+      if (!local) { a.progress[id] = remote; return; }
+      a.progress[id] = Object.assign({}, local, remote, {
+        best_score: Math.max(local.best_score || 0, remote.best_score || 0),
+        attempts: Math.max(local.attempts || 0, remote.attempts || 0),
+        no_hints: local.no_hints || remote.no_hints || 0,
+        lesson_paid: local.lesson_paid || remote.lesson_paid,
+        challenge_paid: local.challenge_paid || remote.challenge_paid,
+        status: (remote.status === "challenged" || local.status === "challenged") ? "challenged"
+          : (remote.status === "completed" || local.status === "completed") ? "completed" : "in_progress",
+        updated_at: Math.max(local.updated_at || 0, remote.updated_at || 0),
+      });
     });
-    return out;
-  }
-
-  function perLangLevel() {
-    const out = {};
-    Object.keys(S.progress).forEach((id) => {
-      const p = S.progress[id];
-      if (p.status !== "completed" && p.status !== "challenged") return;
-      const lesson = LESSON_INDEX[id];
-      if (!lesson) return;
-      const key = lesson.language + ":" + lesson.level;
-      out[key] = (out[key] || 0) + 1;
+    Object.keys(snap.achievements || {}).forEach((id) => {
+      if (!a.achievements[id] || snap.achievements[id] < a.achievements[id]) a.achievements[id] = snap.achievements[id];
     });
-    return out;
-  }
-
-  // Per-language tallies for a specific kind of achievement: aces,
-  // challenges cleared, fully mastered lessons, and hint-free finishes.
-  function perLangStat(kind) {
-    const out = {};
-    Object.keys(S.progress).forEach((id) => {
-      const p = S.progress[id];
-      if (p.status !== "completed" && p.status !== "challenged") return;
-      const lang = p.language;
-      const aced = p.best_score >= 100;
-      const challenged = p.status === "challenged";
-      if (kind === "aces" && aced) out[lang] = (out[lang] || 0) + 1;
-      if (kind === "challenges" && challenged) out[lang] = (out[lang] || 0) + 1;
-      if (kind === "mastered" && aced && challenged) out[lang] = (out[lang] || 0) + 1;
-      if (kind === "nohints" && p.no_hints) out[lang] = (out[lang] || 0) + 1;
+    (snap.inventory || []).forEach((id) => { if (a.inventory.indexOf(id) < 0) a.inventory.push(id); });
+    a.equipped = Object.assign({}, snap.equipped || {}, a.equipped);
+    Object.keys(snap.stats || {}).forEach((k) => {
+      a.stats[k] = Math.max(a.stats[k] || 0, Number(snap.stats[k]) || 0);
     });
-    return out;
-  }
-
-  // Per language+level tallies for the "ace every beginner Python lesson"
-  // style achievements.
-  function perLevelStat(kind) {
-    const out = {};
-    Object.keys(S.progress).forEach((id) => {
-      const p = S.progress[id];
-      if (p.status !== "completed" && p.status !== "challenged") return;
-      const lesson = LESSON_INDEX[id];
-      if (!lesson) return;
-      const key = lesson.language + ":" + lesson.level;
-      if (kind === "aces" && p.best_score >= 100) out[key] = (out[key] || 0) + 1;
-      if (kind === "challenges" && p.status === "challenged") out[key] = (out[key] || 0) + 1;
+    if (snap.rank) {
+      a.rank.points = Math.max(a.rank.points || 0, Number(snap.rank.points) || 0);
+      a.rank.id = rankFor(a.rank.points).id;
+      if (snap.rank.calibration) a.rank.calibration = a.rank.calibration || snap.rank.calibration;
+    }
+    Object.keys(snap.missions || {}).forEach((key) => {
+      const remote = snap.missions[key];
+      if (!a.missions[key]) { a.missions[key] = remote; return; }
+      const local = a.missions[key];
+      Object.keys(remote.progress || {}).forEach((id) => {
+        local.progress[id] = Math.max(local.progress[id] || 0, remote.progress[id] || 0);
+      });
+      Object.keys(remote.claimed || {}).forEach((id) => {
+        if (!local.claimed[id]) local.claimed[id] = remote.claimed[id];
+      });
+      (remote.languages || []).forEach((lang) => { if (local.languages.indexOf(lang) < 0) local.languages.push(lang); });
     });
-    return out;
+    a.stats.mission_days = a.missionDayKeys.length;
+    a.stats.mission_weeks = a.missionWeekKeys.length;
+    persist();
+    return publicMe(a);
   }
 
-  function derivedStats() {
-    const completed = Object.values(S.progress).filter((p) => p.status === "completed" || p.status === "challenged");
-    const perfect = completed.filter((p) => p.best_score >= 100).length;
-    const minutes = completed.reduce((sum, p) => sum + ((LESSON_INDEX[p.lesson_id] && LESSON_INDEX[p.lesson_id].minutes) || 0), 0);
-    const langs = new Set(Object.keys(S.progress).map((id) => S.progress[id].language));
-    const challenges = Object.values(S.progress).filter((p) => p.status === "challenged").length;
-    const base = Object.assign({}, S.stats);
-    base.lessons_completed = completed.length;
-    base.perfect_scores = perfect;
-    base.minutes = minutes;
-    base.languages_started = langs.size;
-    base.challenges_completed = challenges;
-    base.cosmetics_owned = S.inventory.length;
-    base.followers = 0;
-    base.following = S.following.length;
-    base.friends = S.friends.length;
-    base.achievements_earned = Object.keys(S.achievements).length;
-    base.streak = S.user ? S.user.streak : 0;
-    base.xp = S.user ? S.user.xp : 0;
-    base.is_public = S.user && S.user.public ? 1 : 0;
-    return base;
-  }
-
-  function metric(metricName, scope, stats) {
-    if (metricName === "completed_lesson") {
-      const p = S.progress[scope];
-      return p && (p.status === "completed" || p.status === "challenged") ? 1 : 0;
-    }
-    if (metricName === "aced_lesson") {
-      const p = S.progress[scope];
-      return p && p.best_score >= 100 ? 1 : 0;
-    }
-    if (metricName === "challenged_lesson") {
-      const p = S.progress[scope];
-      return p && p.status === "challenged" ? 1 : 0;
-    }
-    if (metricName === "no_hint_lesson") {
-      const p = S.progress[scope];
-      return p && p.no_hints ? 1 : 0;
-    }
-    if (metricName === "mastered_lesson") {
-      const p = S.progress[scope];
-      return p && p.best_score >= 100 && p.status === "challenged" ? 1 : 0;
-    }
-    if (metricName === "first_try_lesson") {
-      const p = S.progress[scope];
-      return p && p.attempts === 1 && p.best_score > 0 ? 1 : 0;
-    }
-    if (metricName === "perfect_nohint_lesson") {
-      const p = S.progress[scope];
-      return p && p.best_score >= 100 && p.no_hints ? 1 : 0;
-    }
-    if (metricName === "lessons_in") return perLang()[scope] || 0;
-    if (metricName === "aces_in") return perLangStat("aces")[scope] || 0;
-    if (metricName === "challenges_in") return perLangStat("challenges")[scope] || 0;
-    if (metricName === "mastered_in") return perLangStat("mastered")[scope] || 0;
-    if (metricName === "nohint_in") return perLangStat("nohints")[scope] || 0;
-    if (metricName === "lessons_in_level") return perLangLevel()[scope] || 0;
-    if (metricName === "aces_in_level") return perLevelStat("aces")[scope] || 0;
-    if (metricName === "challenges_in_level") return perLevelStat("challenges")[scope] || 0;
-    if (metricName === "min_lessons_all_langs") {
-      const pl = perLang();
-      return Math.min.apply(null, Object.keys(LANG_INDEX).map((l) => pl[l] || 0));
-    }
-    if (metricName === "langs_with_ten") {
-      const pl = perLang();
-      return Object.keys(LANG_INDEX).filter((l) => (pl[l] || 0) >= 10).length;
-    }
-    if (metricName === "active_days") return (S.activeDays || []).length;
-    return stats[metricName] || 0;
-  }
-
-  function evaluateAchievements() {
-    const stats = derivedStats();
-    const newly = [];
-    D.achievements.forEach((a) => {
-      if (S.achievements[a.id]) return;
-      if (metric(a.metric, a.scope, stats) >= a.target) {
-        S.achievements[a.id] = Math.floor(Date.now() / 1000);
-        stats.achievements_earned = Object.keys(S.achievements).length;
-        addBooks(Math.floor((D.rarityPoints[a.rarity] || 5) / 5));
-        newly.push(a);
-      }
-    });
-    return newly;
-  }
-
-  // ------------------------------------------------------------- routes
-  function ok(v) { return v; }
-
+  // ------------------------------------------------------------ routes
   const handlers = {
     "GET /health": () => ({
-      status: "ok", achievements: D.achievementTotal,
-      languages: D.languages.length, lessons: Object.keys(LESSON_INDEX).length, local: true,
+      status: "ok", achievements: D.achievementTotal, languages: D.languages.length,
+      lessons: Object.keys(LESSON_INDEX).length, local: true, version: 2,
+      missions: (D.missions || []).length,
     }),
-    "GET /catalogue": () => ({
-      languages: D.languages.map((l) => ({
-        id: l.id, name: l.name, tagline: l.tagline, icon: l.icon, color: l.color,
-        blurb: l.blurb, lessonCount: l.lessons.length,
-        levels: Array.from(new Set(l.lessons.map((x) => x.level))).sort(),
-      })),
-      achievementTotal: D.achievementTotal, achievementCategories: D.achievementCategories,
-    }),
-    "GET /me": () => { requireUser(); checkDailyStreak(); return publicMe(); },
+    "GET /catalogue": () => {
+      const a = account();
+      return {
+        languages: D.languages.map((l) => ({
+          id: l.id, name: l.name, tagline: l.tagline, icon: l.icon, color: l.color,
+          blurb: l.blurb, lessonCount: l.lessons.length,
+          levels: Array.from(new Set(l.lessons.map((x) => x.level))).sort(),
+        })),
+        achievementTotal: D.achievementTotal,
+        achievementCategories: D.achievementCategories,
+        rank: rankPayload(a),
+      };
+    },
+    "GET /me": () => {
+      const a = requireAccount();
+      checkDailyStreak(a);
+      a.lastSeen = now();
+      persist();
+      return publicMe(a);
+    },
     "POST /heartbeat": () => ({ online: true }),
-    "POST /auth/register": (b) => {
+
+    "POST /auth/register": async (b) => {
       const username = String(b.username || "").trim();
-      if (S.user) throw httpError(409, "An account already exists on this device.");
-      S.user = { username, email: String(b.email || "").toLowerCase(), pfp: "chim-01", pfpColor: "#7c5cff", bio: "", public: true, books: 120, xp: 0, streak: 0, createdAt: Math.floor(Date.now() / 1000) };
-      S.inventory = D.starterItems.slice();
-      S.stats = { books_earned: 120 };
-      persist();
-      return { token: "local", username };
-    },
-    "POST /auth/login": (b) => {
-      const username = String(b.username || "").trim();
-      if (!S.user) {
-        // No account on this device yet: treat the first login as account creation.
-        S.user = { username, email: "", pfp: "chim-01", pfpColor: "#7c5cff", bio: "", public: true, books: 120, xp: 0, streak: 0, createdAt: Math.floor(Date.now() / 1000) };
-        S.inventory = D.starterItems.slice();
-        S.stats = { books_earned: 120 };
+      const email = String(b.email || "").trim().toLowerCase();
+      const password = String(b.password || "");
+      if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
+        throw httpError(400, "Usernames are 3-20 letters, numbers or underscores.");
       }
+      if (password.length < 8) throw httpError(400, "Use a password with at least 8 characters.");
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        throw httpError(400, "That email address does not look valid.");
+      }
+      if (findAccount(username) || (email && findAccount(email))) {
+        throw httpError(409, "That username or email is already used on this device.");
+      }
+      if (Object.keys(S.accounts).length >= 8) {
+        throw httpError(400, "This device already has the maximum number of profiles.");
+      }
+      const a = blankAccount(username, email);
+      await setPassword(a, password);
+      S.accounts[username.toLowerCase()] = a;
+      S.session = username.toLowerCase();
+      S.token = uid() + uid();
       persist();
-      return { token: "local", username: S.user.username };
+      return { token: S.token, username, rank: rankPayload(a), me: publicMe(a) };
     },
-    "GET /onboarding": () => (S.onboarded ? Object.assign({ completed: true }, S.onboarding) : { completed: false }),
+    "POST /auth/login": async (b) => {
+      const a = findAccount(b.username);
+      if (!a) throw httpError(401, "No account matches that username.");
+      if (!(await verifyPassword(a, b.password || ""))) {
+        throw httpError(401, "Incorrect password.");
+      }
+      if (!a.hash) {
+        await setPassword(a, b.password || "");
+        a.legacy = false;
+      }
+      S.session = a.username.toLowerCase();
+      S.token = uid() + uid();
+      a.lastSeen = now();
+      persist();
+      return { token: S.token, username: a.username, rank: rankPayload(a), me: publicMe(a) };
+    },
+    "POST /auth/logout": () => {
+      S.session = null;
+      S.token = "";
+      persist();
+      return { ok: true };
+    },
+    "GET /accounts": () => ({
+      accounts: Object.values(S.accounts).map((a) => ({
+        username: a.username, pfp: a.profile.pfp, pfpColor: a.profile.pfpColor,
+        lastSeen: a.lastSeen || a.createdAt, hasPassword: !!a.hash,
+      })),
+    }),
+    "POST /auth/password": async (b) => {
+      const a = requireAccount();
+      if (!(await verifyPassword(a, b.current || ""))) throw httpError(401, "Current password is incorrect.");
+      if (String(b.next || "").length < 8) throw httpError(400, "Use a password with at least 8 characters.");
+      await setPassword(a, b.next);
+      a.legacy = false;
+      persist();
+      return { ok: true };
+    },
+
+    "GET /onboarding": () => {
+      const a = requireAccount();
+      return a.onboarded ? Object.assign({ completed: true }, a.onboarding || {}) : { completed: false };
+    },
     "POST /onboarding": (b) => {
-      S.onboarded = true;
-      S.onboarding = { goal: b.goal, experience: b.experience, languages: b.languages || [], hours: b.hours, motivation: b.motivation };
-      if (!S.stats.onboarded) { addBooks(50); S.user.xp += 30; bump("xp", 30); S.stats.onboarded = 1; }
-      const newly = evaluateAchievements();
+      const a = requireAccount();
+      a.onboarding = {
+        goal: b.goal, experience: b.experience, languages: b.languages || [],
+        hours: b.hours, motivation: b.motivation,
+      };
+      a.onboarded = true;
+      if (!a.rank.calibration && a.rank.points === 0) {
+        a.rank.points = b.experience === "professional" ? 450 : b.experience === "some" ? 150 : 0;
+        a.rank.id = rankFor(a.rank.points).id;
+      }
+      let granted = 0;
+      if (!a.stats.onboarded) {
+        granted = 50;
+        a.books += 50;
+        a.xp += 30;
+        bump(a, "books_earned", 50);
+        bump(a, "xp", 30);
+        a.stats.onboarded = 1;
+      }
+      const newly = evaluateAchievements(a);
       persist();
-      return { ok: true, books: 50, newAchievements: newly };
+      return { ok: true, books: granted, xp: granted ? 30 : 0, newAchievements: newly, rank: rankPayload(a), me: publicMe(a) };
     },
-    "GET /progress": () => ({
-      progress: Object.keys(S.progress).map((id) => S.progress[id]),
-      earned: Object.keys(S.achievements),
-      stats: derivedStats(),
-    }),
-    "GET /achievements": () => ({
-      total: D.achievementTotal,
-      earned: Object.keys(S.achievements).length,
-      categories: D.achievementCategories,
-      achievements: D.achievements.map((a) => Object.assign({}, a, {
-        earned: !!S.achievements[a.id], earnedAt: S.achievements[a.id] || null,
-      })),
-    }),
-    "GET /shop": () => ({
-      slots: D.slotNames, items: D.shop.items.map((i) => Object.assign({}, i, {
-        owned: S.inventory.includes(i.id) || i.price === 0,
-        equipped: equippedFor()[i.slot] === i.id,
-      })),
-      grouped: D.shop.grouped, owned: S.inventory.slice(), equipped: equippedFor(),
-      books: S.user ? S.user.books : 0, superDayCost: D.config.superDayCost,
-    }),
+
+    "GET /progress": () => {
+      const a = requireAccount();
+      return {
+        progress: Object.values(a.progress),
+        earned: Object.keys(a.achievements),
+        stats: derivedStats(a),
+        rank: rankPayload(a),
+      };
+    },
+    "GET /achievements": () => {
+      const a = requireAccount();
+      return {
+        total: D.achievementTotal,
+        earned: Object.keys(a.achievements).length,
+        categories: D.achievementCategories,
+        achievements: D.achievements.map((ach) => Object.assign({}, ach, {
+          earned: !!a.achievements[ach.id], earnedAt: a.achievements[ach.id] || null,
+        })),
+      };
+    },
+    "GET /shop": () => {
+      const a = requireAccount();
+      return {
+        slots: D.slotNames,
+        items: D.shop.items.map((i) => Object.assign({}, i, {
+          owned: a.inventory.indexOf(i.id) >= 0 || i.price === 0,
+          equipped: equippedFor(a)[i.slot] === i.id,
+        })),
+        grouped: D.shop.grouped, owned: a.inventory.slice(), equipped: equippedFor(a),
+        books: a.books, superDayCost: D.config.superDayCost,
+      };
+    },
     "GET /leaderboard": () => {
-      const me = requireUser() ? Object.assign(publicMe(), { rank: 0 }) : null;
-      const all = SEED.map(seedUser).concat(me ? [me] : []);
-      all.sort((a, b) => b.xp - a.xp);
-      all.forEach((u, i) => { u.rank = i + 1; });
+      const a = requireAccount();
+      const me = Object.assign(publicMe(a), { position: 0 });
+      const all = SEED.map(seedUser).concat([me]);
+      all.sort((x, y) => y.xp - x.xp);
+      all.forEach((u, i) => { u.position = i + 1; });
       return { leaders: all.slice(0, 25) };
     },
     "GET /users": () => {
-      const me = requireUser();
-      const mine = me ? { username: me.username } : null;
-      const users = SEED.filter((s) => !mine || s.username !== mine.username).map((s) => {
+      const a = requireAccount();
+      const users = SEED.filter((s) => s.username !== a.username).map((s) => {
         const u = seedUser(s);
-        u.isFollowing = S.following.includes(s.username);
-        u.isFriend = S.friends.includes(s.username);
+        u.isFollowing = a.following.indexOf(s.username) >= 0;
+        u.isFriend = a.friends.indexOf(s.username) >= 0;
         return u;
       });
       return { users };
     },
     "GET /feed": () => {
-      const mine = S.activity.map((a) => Object.assign(a, { username: S.user ? S.user.username : "you", pfp: S.user ? S.user.pfp : "chim-01" }));
-      const seeded = SEED_ACTIVITY.map((s) => Object.assign({}, s, { created_at: NOW - s.ago }));
-      const all = mine.concat(seeded).sort((a, b) => b.created_at - a.created_at).slice(0, 40);
+      const a = requireAccount();
+      const mine = a.activity.map((x) => Object.assign({}, x, {
+        username: a.username, pfp: a.profile.pfp,
+      }));
+      const seeded = SEED_ACTIVITY.map((s) => Object.assign({}, s, { created_at: now() - s.ago }));
+      const all = mine.concat(seeded).sort((x, y) => y.created_at - x.created_at).slice(0, 40);
       return { feed: all };
+    },
+
+    "GET /missions": () => {
+      const a = requireAccount();
+      const payload = missionsPayload(a);
+      return Object.assign(payload, { rank: rankPayload(a) });
+    },
+    "POST /missions/claim": (b) => {
+      const a = requireAccount();
+      return claimMission(a, String(b.id || ""));
+    },
+    "GET /rank": () => {
+      const a = requireAccount();
+      return Object.assign(rankPayload(a), { me: publicMe(a) });
+    },
+    "POST /rank/calibrate": (b) => {
+      const a = requireAccount();
+      const passed = Math.max(0, Math.min(3, Number(b.passed) || 0));
+      let points = b.experience === "professional" ? 450 : b.experience === "some" ? 150 : 0;
+      points += passed * 50;
+      if (passed === 3) points += 50;
+      a.rank.points = Math.max(a.rank.points || 0, points);
+      a.rank.id = rankFor(a.rank.points).id;
+      a.rank.calibration = { passed, total: 3, at: now(), experience: b.experience || "beginner" };
+      const newly = evaluateAchievements(a);
+      persist();
+      return { rank: rankPayload(a), newAchievements: newly, me: publicMe(a) };
+    },
+    "POST /events": (b) => {
+      const a = requireAccount();
+      const kind = String(b.kind || "");
+      const amount = Math.max(0, Number(b.amount) || 1);
+      if (kind === "preview_run") { bump(a, "preview_runs", amount); bumpMission(a, "preview_runs", amount); }
+      else if (kind === "mistake_fixed") { bump(a, "mistakes_fixed", amount); bumpMission(a, "mistakes_fixed", amount); }
+      else if (kind === "line_passed") { bump(a, "lines_passed", amount); bumpMission(a, "lines_passed", amount); }
+      else if (kind === "challenge_win") { bumpMission(a, "challenges_today", amount); }
+      else if (kind === "lesson_minutes") { bumpMission(a, "minutes_week", amount); }
+      else throw httpError(400, "Unknown event kind.");
+      const newly = evaluateAchievements(a);
+      persist();
+      return { ok: true, newAchievements: newly, missions: missionsPayload(a), me: publicMe(a) };
+    },
+    "GET /sync/export": () => {
+      const a = requireAccount();
+      return { snapshot: snapshot(a) };
+    },
+    "POST /sync/import": (b) => {
+      const a = requireAccount();
+      return { me: mergeSnapshot(a, b.snapshot || b) };
+    },
+    "POST /sync": (b) => {
+      const a = requireAccount();
+      return { me: mergeSnapshot(a, b.snapshot || b) };
     },
   };
 
-  function httpError(status, detail) {
-    const e = new Error(detail);
-    e.status = status;
-    return e;
-  }
-
-  function requireUser() {
-    if (!S.user) throw httpError(401, "Not authenticated");
-    return S.user;
-  }
-
-  // ------------------------------------------------------------- learning
-  function normalise(code) {
-    return String(code || "").replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").trim();
-  }
-
-  function submitLesson(b, isChallenge) {
-    requireUser();
-    const lesson = LESSON_INDEX[b.lesson_id];
-    if (!lesson) throw httpError(404, "Unknown lesson");
-    const code = b.code || "";
-    const report = E.grade(lesson, code);
-    const today = dayKey();
-
-    const prev = S.progress[lesson.id] || {};
-    const best = Math.max(report.score, prev.best_score || 0);
-    const status = report.passed ? (isChallenge ? "challenged" : "completed") : prev.status || "in_progress";
-
-    // One reward per lesson per track. Re-running an already-paid lesson is
-    // free practice and pays nothing, so it cannot be farmed for Books.
-    const paid = !!prev.challenge_paid;
-    const lessonPaid = !!prev.lesson_paid;
-
-    // A challenge must be a real attempt: not empty, not the starter
-    // scaffolding, and different from the worked example.
-    let challengeValid = true;
-    if (isChallenge) {
-      const norm = normalise(code);
-      const starterNorm = normalise(lesson.challengeStarter || "");
-      const exampleNorm = normalise(lesson.example || "");
-      const starterNorm2 = normalise(lesson.starter || "");
-      challengeValid = norm.length > 0 && norm !== starterNorm && norm !== exampleNorm && norm !== starterNorm2;
-    }
-
-    S.progress[lesson.id] = {
-      lesson_id: lesson.id, language: lesson.language, status,
-      best_score: best, updated_at: Math.floor(Date.now() / 1000),
-      lesson_paid: lessonPaid || (report.passed && !isChallenge && challengeValid),
-      challenge_paid: paid || (report.passed && isChallenge && challengeValid),
-      no_hints: (prev.no_hints ? 1 : 0) || (report.passed && !b.hints_used ? 1 : 0),
-      attempts: (prev.attempts || 0) + 1,
-    };
-
-    if (b.hints_used) bump("hints_used", b.hints_used); else bump("no_hint_lessons");
-    if (b.quiz_correct) bump("quiz_correct", b.quiz_correct);
-    const hour = new Date().getHours();
-    if (hour < 5) bump("night_sessions"); else if (hour < 7) bump("morning_sessions");
-
-    const reward = { books: 0, xp: 0, repeated: false, needsChange: false, newAchievements: [] };
-    if (report.passed) {
-      if (isChallenge) {
-        if (!challengeValid) {
-          reward.needsChange = true;
-        } else if (!paid) {
-          reward.books = 45;
-          reward.xp = 120;
-          addBooks(45);
-          S.user.xp += 120;
-          bump("xp", 120);
-          logActivity("challenge", "beat the challenge for " + lesson.title);
-        } else {
-          reward.repeated = true;
-        }
-      } else if (!lessonPaid) {
-        reward.books = 20 + lesson.minutes;
-        reward.xp = 50 + lesson.minutes * 5;
-        addBooks(reward.books);
-        S.user.xp += reward.xp;
-        bump("xp", reward.xp);
-        if (report.score >= 100) bump("perfect_scores");
-        logActivity("lesson", "completed " + lesson.title);
-      } else {
-        reward.repeated = true;
-      }
-    }
-    reward.newAchievements = evaluateAchievements();
-    persist();
-    return Object.assign(report, { rewards: reward, newAchievements: reward.newAchievements });
-  }
-
+  // ------------------------------------------------------------ dynamic routes
   function dynamic(path, method, body) {
     let m;
+    const a = account();
+
     if ((m = path.match(/^\/languages\/(.+)$/))) {
       const lang = LANG_INDEX[m[1]];
       if (!lang) throw httpError(404, "Unknown language");
@@ -518,8 +1119,8 @@
       const lesson = LESSON_INDEX[m[1]];
       if (!lesson) throw httpError(404, "Unknown lesson");
       const data = JSON.parse(JSON.stringify(lesson));
-      const p = S.progress[lesson.id];
-      const superActive = S.superUntil > Math.floor(Date.now() / 1000);
+      const p = a ? a.progress[lesson.id] : null;
+      const superActive = a ? a.superUntil > now() : false;
       data.progress = p ? { status: p.status, bestScore: p.best_score } : null;
       data.superDay = superActive;
       if (superActive) data.superPlan = E.superdayPlan(lesson);
@@ -533,20 +1134,21 @@
     if (method === "POST" && path === "/submit") return submitLesson(body, false);
     if (method === "POST" && path === "/challenge") return submitLesson(body, true);
     if (method === "POST" && path === "/quiz") {
+      const a2 = requireAccount();
       const lesson = LESSON_INDEX[body.lesson_id];
       if (!lesson || !lesson.quiz) throw httpError(404, "No quiz for this lesson");
       const correct = body.option === lesson.quiz.answer;
-      if (correct) { bump("quiz_correct"); addBooks(5); S.user.xp += 15; bump("xp", 15); }
-      const newly = evaluateAchievements();
+      if (correct) { bump(a2, "quiz_correct", 1); a2.books += 5; a2.xp += 15; bump(a2, "books_earned", 5); bump(a2, "xp", 15); }
+      const newly = evaluateAchievements(a2);
       persist();
       return { correct, answer: lesson.quiz.answer, explanation: lesson.quiz.explanation, newAchievements: newly };
     }
     if (method === "POST" && path === "/bot/help") {
-      requireUser();
+      const a2 = requireAccount();
       const lesson = LESSON_INDEX[body.lesson_id];
       if (!lesson) throw httpError(404, "Unknown lesson");
-      bump("bot_helps");
-      const newly = evaluateAchievements();
+      bump(a2, "bot_helps", 1);
+      const newly = evaluateAchievements(a2);
       const reply = E.botExplain(lesson, body.code || "", body.question || "");
       reply.newAchievements = newly;
       persist();
@@ -558,101 +1160,122 @@
       return E.walkthrough(lesson);
     }
     if (method === "POST" && path === "/superday/buy") {
-      requireUser();
-      const nowSec = Math.floor(Date.now() / 1000);
-      if (S.superUntil > nowSec) return { active: true, until: S.superUntil, message: "A Super Day is already running." };
-      if (S.user.books < D.config.superDayCost) throw httpError(400, `Super Days cost ${D.config.superDayCost} Books.`);
-      S.user.books -= D.config.superDayCost;
-      bump("books_spent", D.config.superDayCost);
-      bump("super_days");
-      S.superUntil = nowSec + 86400;
-      logActivity("superday", "activated a Super Day");
-      const newly = evaluateAchievements();
+      const a2 = requireAccount();
+      if (a2.superUntil > now()) return { active: true, until: a2.superUntil, message: "A Super Day is already running." };
+      if (a2.books < D.config.superDayCost) throw httpError(400, "Super Days cost " + D.config.superDayCost + " Books.");
+      a2.books -= D.config.superDayCost;
+      bump(a2, "books_spent", D.config.superDayCost);
+      bump(a2, "super_days", 1);
+      a2.superUntil = now() + 86400;
+      logActivity(a2, "superday", "activated a Super Day");
+      const newly = evaluateAchievements(a2);
       persist();
-      return { active: true, until: S.superUntil, newAchievements: newly };
+      return { active: true, until: a2.superUntil, newAchievements: newly, me: publicMe(a2) };
     }
     if (method === "POST" && path === "/superday/log") {
-      bump("super_minutes", Number(body.minutes || 0));
-      const newly = evaluateAchievements();
+      const a2 = requireAccount();
+      bump(a2, "super_minutes", Number(body.minutes || 0));
+      const newly = evaluateAchievements(a2);
       persist();
       return { newAchievements: newly };
     }
     if (method === "POST" && (m = path.match(/^\/shop\/buy\/(.+)$/))) {
-      requireUser();
+      const a2 = requireAccount();
       const item = ITEM_INDEX[m[1]];
       if (!item) throw httpError(404, "Unknown item");
-      if (S.inventory.includes(item.id) || item.price === 0) {
-        if (!S.inventory.includes(item.id)) S.inventory.push(item.id);
+      if (a2.inventory.indexOf(item.id) >= 0 || item.price === 0) {
+        if (a2.inventory.indexOf(item.id) < 0) a2.inventory.push(item.id);
         persist();
-        return { owned: true, message: "Already yours." };
+        return { owned: true, message: "Already yours.", me: publicMe(a2) };
       }
-      if (S.user.books < item.price) throw httpError(400, "Not enough Books.");
-      addBooks(-item.price);
-      S.inventory.push(item.id);
-      const newly = evaluateAchievements();
+      if (a2.books < item.price) throw httpError(400, "Not enough Books.");
+      a2.books -= item.price;
+      bump(a2, "books_spent", item.price);
+      a2.inventory.push(item.id);
+      const newly = evaluateAchievements(a2);
       persist();
-      return { owned: true, books: S.user.books, newAchievements: newly };
+      return { owned: true, books: a2.books, newAchievements: newly, me: publicMe(a2) };
     }
     if (method === "POST" && (m = path.match(/^\/shop\/equip\/(.+)$/))) {
+      const a2 = requireAccount();
       const item = ITEM_INDEX[m[1]];
       if (!item) throw httpError(404, "Unknown item");
-      if (!S.inventory.includes(item.id) && item.price > 0) throw httpError(403, "You do not own this item.");
-      S.equipped[item.slot] = item.id;
+      if (a2.inventory.indexOf(item.id) < 0 && item.price > 0) throw httpError(403, "You do not own this item.");
+      a2.equipped[item.slot] = item.id;
       persist();
-      return { equipped: { [item.slot]: item.id } };
+      return { equipped: { [item.slot]: item.id }, me: publicMe(a2) };
     }
     if (method === "POST" && (m = path.match(/^\/shop\/unequip\/(.+)$/))) {
-      delete S.equipped[m[1]];
+      const a2 = requireAccount();
+      delete a2.equipped[m[1]];
       persist();
-      return { ok: true };
+      return { ok: true, me: publicMe(a2) };
     }
     if (method === "POST" && path === "/profile") {
-      requireUser();
-      if (body.pfp != null) S.user.pfp = body.pfp;
-      if (body.pfp_color != null) S.user.pfpColor = body.pfp_color;
-      if (body.bio != null) S.user.bio = String(body.bio).slice(0, 280);
-      if (body.is_public != null) S.user.public = !!body.is_public;
-      bump("profile_edits");
-      const newly = evaluateAchievements();
+      const a2 = requireAccount();
+      if (body.pfp != null) {
+        const pfpItem = ITEM_INDEX[body.pfp];
+        if (pfpItem && pfpItem.price > 0 && a2.inventory.indexOf(body.pfp) < 0) {
+          throw httpError(403, "You do not own that avatar.");
+        }
+        a2.profile.pfp = body.pfp;
+      }
+      if (body.pfp_color != null) a2.profile.pfpColor = body.pfp_color;
+      if (body.bio != null) a2.profile.bio = String(body.bio).slice(0, 280);
+      if (body.is_public != null) a2.profile.public = !!body.is_public;
+      if (body.accent != null) a2.profile.accent = String(body.accent).slice(0, 24);
+      if (body.banner != null) a2.profile.banner = String(body.banner).slice(0, 32);
+      if (body.title != null) a2.profile.title = String(body.title).slice(0, 40);
+      bump(a2, "profile_edits", 1);
+      const newly = evaluateAchievements(a2);
       persist();
-      return Object.assign(publicMe(), { newAchievements: newly });
+      return Object.assign(publicMe(a2), { newAchievements: newly });
     }
     if (method === "POST" && path === "/username") {
-      requireUser();
+      const a2 = requireAccount();
       const name = String(body.username || "").trim();
-      if (name.length < 3 || name.length > 20 || !/^[A-Za-z0-9_]+$/.test(name)) {
+      if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) {
         throw httpError(400, "Usernames are 3-20 letters, numbers or underscores.");
       }
-      S.user.username = name;
+      const oldKey = a2.username.toLowerCase();
+      const newKey = name.toLowerCase();
+      if (newKey !== oldKey && S.accounts[newKey]) throw httpError(409, "That username is already taken on this device.");
+      delete S.accounts[oldKey];
+      a2.username = name;
+      S.accounts[newKey] = a2;
+      S.session = newKey;
       persist();
-      return Object.assign(publicMe(), { token: "local" });
+      return Object.assign(publicMe(a2), { token: S.token });
     }
     if (method === "POST" && (m = path.match(/^\/follow\/(.+)$/))) {
-      requireUser();
+      const a2 = requireAccount();
       const name = decodeURIComponent(m[1]);
-      const i = S.following.indexOf(name);
-      if (i >= 0) S.following.splice(i, 1); else S.following.push(name);
-      evaluateAchievements();
+      const i = a2.following.indexOf(name);
+      if (i >= 0) a2.following.splice(i, 1); else a2.following.push(name);
+      const newly = evaluateAchievements(a2);
       persist();
-      return { following: i < 0 };
+      return { following: i < 0, newAchievements: newly, me: publicMe(a2) };
     }
     if (method === "POST" && (m = path.match(/^\/friends\/(.+)$/))) {
-      requireUser();
+      const a2 = requireAccount();
       const name = decodeURIComponent(m[1]);
-      const i = S.friends.indexOf(name);
-      if (i >= 0) S.friends.splice(i, 1); else S.friends.push(name);
-      evaluateAchievements();
+      const i = a2.friends.indexOf(name);
+      if (i >= 0) a2.friends.splice(i, 1); else a2.friends.push(name);
+      const newly = evaluateAchievements(a2);
       persist();
-      return { friends: i < 0 };
+      return { friends: i < 0, newAchievements: newly, me: publicMe(a2) };
     }
     if (method === "GET" && (m = path.match(/^\/users\/(.+)$/))) {
       const name = decodeURIComponent(m[1]);
-      if (S.user && name === S.user.username) {
-        return Object.assign(publicMe(), {
-          achievementList: Object.keys(S.achievements).map((id) => Object.assign({}, ACH_INDEX[id], { earnedAt: S.achievements[id] })).filter(Boolean),
-          progress: Object.keys(S.progress).map((id) => S.progress[id]),
+      const a2 = account();
+      if (a2 && name === a2.username) {
+        return Object.assign(publicMe(a2), {
+          achievementList: Object.keys(a2.achievements)
+            .map((id) => Object.assign({}, ACH_INDEX[id], { earnedAt: a2.achievements[id] }))
+            .filter(Boolean),
+          progress: Object.values(a2.progress),
           followers: 0,
-          following: S.following.length,
+          following: a2.following.length,
         });
       }
       const seed = SEED.find((s) => s.username === name);
@@ -661,30 +1284,38 @@
       const sample = D.achievements.slice(0, Math.min(12, seed.achievements));
       return Object.assign(u, {
         achievementList: sample, progress: [],
-        isFollowing: S.following.includes(name), isFriend: S.friends.includes(name),
+        isFollowing: a2 ? a2.following.indexOf(name) >= 0 : false,
+        isFriend: a2 ? a2.friends.indexOf(name) >= 0 : false,
         following: Math.round(seed.followers * 0.6),
       });
     }
     throw httpError(404, "Not found: " + method + " " + path);
   }
 
-  // ------------------------------------------------------------- public API
+  // ------------------------------------------------------------ public API
   window.ChimLocal = {
     init() { load(); return true; },
     reset() { S = blank(); persist(); },
-    hasAccount() { return !!S.user; },
-    dailyStreak() { requireUser(); return checkDailyStreak(); },
+    hasAccount() { return !!S.session; },
+    accounts() {
+      return Object.values(S.accounts).map((a) => ({
+        username: a.username, pfp: a.profile.pfp, pfpColor: a.profile.pfpColor,
+        lastSeen: a.lastSeen || a.createdAt, hasPassword: !!a.hash,
+      }));
+    },
+    dailyStreak() { return checkDailyStreak(requireAccount()); },
+    exportSnapshot() { return snapshot(requireAccount()); },
+    importSnapshot(snap) { return mergeSnapshot(requireAccount(), snap); },
     call(path, method, body) {
       const m = (method || "GET").toUpperCase();
       const key = m + " " + path;
-      if (handlers[key]) return Promise.resolve(ok(handlers[key](body || {})));
       try {
-        return Promise.resolve(ok(dynamic(path, m, body || {})));
+        if (handlers[key]) return Promise.resolve(handlers[key](body || {}));
+        return Promise.resolve(dynamic(path, m, body || {}));
       } catch (e) {
         return Promise.reject(e);
       }
     },
-    // Used by the UI so local mode never blocks on a socket.
     isLocal: true,
   };
 })();

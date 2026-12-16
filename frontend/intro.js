@@ -50,9 +50,9 @@
         if (p.y < 0) p.y = this.h; if (p.y > this.h) p.y = 0;
         const d = Math.hypot(p.x - cx, p.y - cy);
         const pull = Math.max(0, 1 - d / 420);
-        ctx.strokeStyle = "rgba(124,92,255," + (pull * 0.22).toFixed(3) + ")";
+        ctx.strokeStyle = "rgba(47,123,255," + (pull * 0.22).toFixed(3) + ")";
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(cx, cy); ctx.stroke();
-        ctx.fillStyle = "rgba(34,211,238," + p.a.toFixed(3) + ")";
+        ctx.fillStyle = "rgba(79,216,255," + p.a.toFixed(3) + ")";
         ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
       }
       requestAnimationFrame(() => this.frame());
@@ -76,6 +76,14 @@
       opts = opts || {};
       this.el = document.getElementById("intro");
       if (!this.el) return;
+      // Android WebViews on low-power devices and emulators should not spend
+      // their first seconds animating particles. Boot straight into the app.
+      if (window.CHIMCODE_LOW_POWER) {
+        try { await opts.work(); } catch (e) { /* never block boot */ }
+        if (opts.destination) opts.destination();
+        this.el.classList.add("hidden");
+        return;
+      }
       this.t0 = performance.now();
       const canvas = document.getElementById("intro-canvas");
       const bar = document.getElementById("intro-bar-fill");

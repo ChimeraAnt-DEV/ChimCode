@@ -5,6 +5,24 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+def _default_track(level: str) -> str:
+    return {
+        "beginner": "foundations",
+        "intermediate": "builder",
+        "advanced": "professional",
+        "expert": "professional",
+    }.get(level, "foundations")
+
+
+def _default_rank(level: str) -> str:
+    return {
+        "beginner": "explorer",
+        "intermediate": "builder",
+        "advanced": "engineer",
+        "expert": "architect",
+    }.get(level, "explorer")
+
+
 @dataclass
 class Quiz:
     question: str
@@ -34,6 +52,15 @@ class Lesson:
     # narrated walkthrough, so those never point at code that fails the task.
     solution: str = ""
     tags: list[str] = field(default_factory=list)
+    # Studio lessons are build-first: at most three concept cards, then code.
+    track: str = ""            # foundations | builder | professional
+    rank: str = "explorer"     # explorer | apprentice | builder | engineer | architect
+    preview: str = "none"      # html | js | console | none
+    preview_html: str = ""     # scaffold for js previews; <!--USER_CODE--> marks the slot
+    teach: list[str] = field(default_factory=list)
+    build: str = ""
+    project: str = ""
+    skills: list[str] = field(default_factory=list)
 
     def public(self) -> dict[str, Any]:
         return {
@@ -52,17 +79,21 @@ class Lesson:
             "challengeStarter": self.challenge_starter,
             "solution": self.solution,
             "tags": self.tags,
+            "track": self.track or _default_track(self.level),
+            "rank": self.rank or _default_rank(self.level),
+            "preview": self.preview,
+            "previewHtml": self.preview_html,
+            "teach": self.teach or self.theory[:3],
+            "build": self.build or self.task,
+            "project": self.project,
+            "skills": self.skills,
         }
 
     def full(self) -> dict[str, Any]:
         data = self.public()
         data["checks"] = self.checks
-        if self.quiz:
-            data["quiz"] = {
-                "question": self.quiz.question,
-                "options": self.quiz.options,
-                "explanation": self.quiz.explanation,
-            }
+        # Knowledge checks are the build itself. Quiz questions are never
+        # exposed to the lesson UI, so the learner cannot read the answer key.
         return data
 
 

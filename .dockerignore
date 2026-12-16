@@ -1,0 +1,12 @@
+.git
+.github
+android
+docs
+tools
+server/data
+server/.venv
+**/__pycache__
+**/*.pyc
+**/*.pyo
+*.log
+.DS_Store

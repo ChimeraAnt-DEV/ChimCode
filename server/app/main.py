@@ -5,6 +5,7 @@ premium single-page frontend from ../frontend.
 """
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -17,23 +18,50 @@ from pydantic import BaseModel, Field
 
 from . import achievements as ach
 from . import engine
+from . import missions as mission_defs
+from . import rank as rank_defs
 from . import shop
 from .config import ALLOWED_ORIGINS, ONLINE_WINDOW_SECONDS, SUPER_DAY_COST
 from .curriculum.registry import LANGUAGES, LESSON_INDEX, catalogue, find_lesson
 from .database import db, init_db
 from .security import create_token, decode_token, hash_password, verify_password
 
-app = FastAPI(title="ChimCode API", version="1.0.0")
+app = FastAPI(title="ChimCode API", version="2.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent.parent / "frontend"
 now = lambda: int(time.time())
+
+
+# A tiny in-process rate limiter is enough for a single-instance deployment.
+_AUTH_HITS: dict[tuple[str, str], list[float]] = {}
+
+
+@app.middleware("http")
+async def _guard(request: Request, call_next):
+    length = int(request.headers.get("content-length") or 0)
+    if length > 4 * 1024 * 1024:
+        return JSONResponse({"detail": "Request too large."}, status_code=413)
+    if request.url.path in ("/api/auth/register", "/api/auth/login", "/api/auth/password"):
+        key = (request.client.host if request.client else "unknown", request.url.path)
+        window = time.time() - 60
+        hits = [t for t in _AUTH_HITS.get(key, []) if t > window]
+        if len(hits) >= 20:
+            return JSONResponse({"detail": "Too many attempts. Try again in a minute."}, status_code=429)
+        hits.append(time.time())
+        _AUTH_HITS[key] = hits
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
 
 
 @app.on_event("startup")
@@ -53,11 +81,19 @@ class LoginIn(BaseModel):
     password: str
 
 
+class PasswordIn(BaseModel):
+    current: str
+    next: str = Field(min_length=8, max_length=128)
+
+
 class ProfileIn(BaseModel):
     pfp: str | None = None
     pfp_color: str | None = None
     bio: str | None = None
     is_public: bool | None = None
+    accent: str | None = None
+    banner: str | None = None
+    title: str | None = None
 
 
 class OnboardingIn(BaseModel):
@@ -66,6 +102,26 @@ class OnboardingIn(BaseModel):
     languages: list[str] = []
     hours: str
     motivation: str
+
+
+class CalibrateIn(BaseModel):
+    passed: int = 0
+    total: int = 3
+    experience: str = "beginner"
+
+
+class MissionClaimIn(BaseModel):
+    id: str
+
+
+class EventIn(BaseModel):
+    kind: str
+    amount: int = 1
+    lesson_id: str = ""
+
+
+class SyncIn(BaseModel):
+    snapshot: dict[str, Any]
 
 
 class SubmitIn(BaseModel):
@@ -134,6 +190,339 @@ def log_activity(conn, user_id: int, kind: str, detail: str = "") -> None:
     )
 
 
+# --------------------------------------------------------------------- rank
+def _rank_index(rank_id: str) -> int:
+    try:
+        return rank_defs.RANK_ORDER.index(rank_id)
+    except ValueError:
+        return 0
+
+
+def rank_payload(conn, user: dict[str, Any]) -> dict[str, Any]:
+    points = int(user.get("skill_points") or 0)
+    current = rank_defs.rank_for(points)
+    nxt = rank_defs.next_rank(points)
+    if nxt:
+        span = nxt["minPoints"] - current["minPoints"]
+        pct = 100 if span <= 0 else max(0, min(100, round(((points - current["minPoints"]) / span) * 100)))
+    else:
+        pct = 100
+    history = [
+        dict(r) for r in conn.execute(
+            "SELECT points, lesson_id, title, kind, created_at FROM rank_events "
+            "WHERE user_id = ? ORDER BY id DESC LIMIT 20",
+            (user["id"],),
+        ).fetchall()
+    ]
+    calibration = None
+    raw = user.get("calibration") or ""
+    if raw:
+        try:
+            calibration = json.loads(raw)
+        except (TypeError, ValueError):
+            calibration = None
+    return {
+        "points": points,
+        "rank": current,
+        "next": nxt,
+        "progress": pct,
+        "ranks": rank_defs.RANKS,
+        "history": history,
+        "results": [],
+        "demotions": 0,
+        "calibration": calibration,
+    }
+
+
+def award_rank(conn, user: dict[str, Any], lesson, report: dict[str, Any],
+               hints_used: int, attempts: int, challenge: bool, first_pass: bool) -> dict[str, Any]:
+    if not first_pass:
+        return {"awarded": 0, "rank": rank_payload(conn, user)}
+    at_rank = _rank_index(getattr(lesson, "rank", "explorer")) >= _rank_index(user.get("skill_rank") or "explorer")
+    points = rank_defs.evidence_points(
+        lesson.level, int(report.get("score") or 0), hints_used, attempts, challenge, at_rank
+    )
+    before = user.get("skill_rank") or "explorer"
+    conn.execute("UPDATE users SET skill_points = skill_points + ? WHERE id = ?", (points, user["id"]))
+    conn.execute(
+        "INSERT INTO rank_events (user_id, points, lesson_id, title, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        (user["id"], points, lesson.id, lesson.title, "challenge" if challenge else "lesson", now()),
+    )
+    fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    new_rank = rank_defs.rank_for(int(fresh["skill_points"])).copy()
+    conn.execute("UPDATE users SET skill_rank = ? WHERE id = ?", (new_rank["id"], user["id"]))
+    if new_rank["id"] != before:
+        up = _rank_index(new_rank["id"]) > _rank_index(before)
+        log_activity(conn, user["id"], "rank", ("reached " if up else "recalibrated to ") + new_rank["name"])
+    return {"awarded": points, "rank": rank_payload(conn, dict(fresh))}
+
+
+# --------------------------------------------------------------------- missions
+def day_index() -> int:
+    return int(time.time() // 86400)
+
+
+def period_key(cadence: str) -> str:
+    if cadence == "daily":
+        return "d:" + time.strftime("%Y-%m-%d", time.gmtime())
+    if cadence == "weekly":
+        return "w:" + time.strftime("%G-W%V", time.gmtime())
+    return "s:" + str(day_index() // 90)
+
+
+def bump_counter(conn, user_id: int, period: str, metric: str, amount: int = 1) -> None:
+    conn.execute(
+        "INSERT INTO mission_counters (user_id, period, metric, value) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(user_id, period, metric) DO UPDATE SET value = value + excluded.value",
+        (user_id, period, metric, amount),
+    )
+
+
+def mission_progress(conn, user: dict[str, Any], mission: dict[str, Any], period: str) -> int:
+    metric = mission["metric"]
+    rows = [
+        dict(r) for r in conn.execute(
+            "SELECT lesson_id, language, status, best_score, no_hints, updated_at "
+            "FROM lesson_progress WHERE user_id = ?",
+            (user["id"],),
+        ).fetchall()
+    ]
+    stats = stats_dict(conn, user["id"])
+    today_start = day_index() * 86400
+    week_start = today_start - time.gmtime().tm_wday * 86400
+    rank_now = _rank_index(user.get("skill_rank") or "explorer")
+
+    if metric == "streak":
+        return int(user.get("streak") or 0)
+    if metric == "rank_points":
+        return int(user.get("skill_points") or 0)
+    if metric == "achievements":
+        return conn.execute("SELECT COUNT(*) c FROM achievements WHERE user_id = ?", (user["id"],)).fetchone()["c"]
+    if metric == "challenges_completed":
+        return sum(1 for r in rows if r["status"] == "challenged")
+    if metric in ("studio_builds", "studio_langs", "studio_nohint"):
+        studio = [r for r in rows if r["lesson_id"].startswith("studio-") and r["status"] in ("completed", "challenged")]
+        if metric == "studio_builds":
+            return len(studio)
+        if metric == "studio_langs":
+            return len({r["language"] for r in studio})
+        return sum(1 for r in studio if r["no_hints"])
+    if metric in ("preview_runs", "mistakes_fixed", "lines_passed"):
+        return int(stats.get(metric, 0))
+    if metric == "mission_days":
+        return conn.execute("SELECT COUNT(*) c FROM mission_days WHERE user_id = ?", (user["id"],)).fetchone()["c"]
+    if metric == "mission_weeks":
+        return conn.execute("SELECT COUNT(*) c FROM mission_weeks WHERE user_id = ?", (user["id"],)).fetchone()["c"]
+    if metric == "lessons_at_rank":
+        count = 0
+        for r in rows:
+            lesson = LESSON_INDEX.get(r["lesson_id"])
+            if lesson and r["updated_at"] >= today_start and _rank_index(lesson.rank) >= rank_now:
+                count += 1
+        return count
+    if metric == "nohint_today":
+        return sum(1 for r in rows if r["updated_at"] >= today_start and r["no_hints"])
+    if metric == "challenges_today":
+        return sum(1 for r in rows if r["updated_at"] >= today_start and r["status"] == "challenged")
+    if metric == "minutes_week":
+        return sum(
+            LESSON_INDEX[r["lesson_id"]].minutes
+            for r in rows
+            if r["updated_at"] >= week_start and r["lesson_id"] in LESSON_INDEX
+            and r["status"] in ("completed", "challenged")
+        )
+    if metric == "languages_week":
+        return len({r["language"] for r in rows if r["updated_at"] >= week_start and r["status"] in ("completed", "challenged")})
+    if metric == "hard_lessons_week":
+        return sum(
+            1 for r in rows
+            if r["updated_at"] >= week_start and r["lesson_id"] in LESSON_INDEX
+            and LESSON_INDEX[r["lesson_id"]].level in ("advanced", "expert")
+            and r["status"] in ("completed", "challenged")
+        )
+    if metric == "perfect_nohint_week":
+        return sum(1 for r in rows if r["updated_at"] >= week_start and r["best_score"] >= 100 and r["no_hints"])
+    row = conn.execute(
+        "SELECT value FROM mission_counters WHERE user_id = ? AND period = ? AND metric = ?",
+        (user["id"], period, metric),
+    ).fetchone()
+    return int(row["value"]) if row else 0
+
+
+def missions_payload(conn, user: dict[str, Any]) -> dict[str, Any]:
+    active = mission_defs.active_missions(day_index())
+    out: list[dict[str, Any]] = []
+    counts = {"daily": 0, "weekly": 0, "season": 0, "claimable": 0}
+    for m in active:
+        period = period_key(m["cadence"])
+        claimed = conn.execute(
+            "SELECT 1 FROM mission_claims WHERE user_id = ? AND mission_id = ? AND period = ?",
+            (user["id"], m["id"], period),
+        ).fetchone() is not None
+        raw = mission_progress(conn, user, m, period)
+        complete = raw >= m["target"]
+        counts[m["cadence"]] += 1
+        if complete and not claimed:
+            counts["claimable"] += 1
+        out.append({**m, "progress": min(raw, m["target"]), "raw": raw,
+                    "complete": complete, "claimed": claimed, "period": period})
+    return {"missions": out, "counts": counts, "rank": rank_payload(conn, user)}
+
+
+def onboarding_dict(conn, user_id: int) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM onboarding WHERE user_id = ?", (user_id,)).fetchone()
+    if not row:
+        return {"completed": False}
+    return {
+        "completed": bool(row["completed_at"]),
+        "goal": row["goal"],
+        "experience": row["experience"],
+        "languages": [x for x in (row["languages"] or "").split(",") if x],
+        "hours": row["hours"],
+        "motivation": row["motivation"],
+    }
+
+
+def progress_dict(conn, user_id: int) -> dict[str, Any]:
+    rows = conn.execute("SELECT * FROM lesson_progress WHERE user_id = ?", (user_id,)).fetchall()
+    return {
+        r["lesson_id"]: {
+            "lesson_id": r["lesson_id"], "language": r["language"], "status": r["status"],
+            "best_score": r["best_score"], "no_hints": r["no_hints"],
+            "attempts": r["attempts"], "updated_at": r["updated_at"],
+        }
+        for r in rows
+    }
+
+
+def snapshot_for_user(conn, user: dict[str, Any]) -> dict[str, Any]:
+    uid = user["id"]
+    equipped = {r["slot"]: r["item_id"] for r in conn.execute("SELECT slot, item_id FROM equipped WHERE user_id = ?", (uid,)).fetchall()}
+    achievements = {r["achievement_id"]: r["earned_at"] for r in conn.execute("SELECT achievement_id, earned_at FROM achievements WHERE user_id = ?", (uid,)).fetchall()}
+    inventory = [r["item_id"] for r in conn.execute("SELECT item_id FROM inventory WHERE user_id = ?", (uid,)).fetchall()]
+    active = missions_payload(conn, user)["missions"]
+    missions: dict[str, Any] = {}
+    for m in active:
+        entry = missions.setdefault(m["period"], {
+            "cadence": m["cadence"], "key": m["period"], "active": [],
+            "progress": {}, "claimed": {}, "languages": [],
+        })
+        entry["active"].append(m["id"])
+        entry["progress"][m["id"]] = m["progress"]
+        if m["claimed"]:
+            entry["claimed"][m["id"]] = now()
+    active_days = [
+        r["key"].replace("_active_day_", "")
+        for r in conn.execute("SELECT key FROM stats WHERE user_id = ? AND key LIKE '_active_day_%'", (uid,)).fetchall()
+    ]
+    return {
+        "version": 2,
+        "username": user["username"],
+        "profile": {
+            "pfp": user["pfp"], "pfpColor": user["pfp_color"], "bio": user["bio"],
+            "public": bool(user["is_public"]), "accent": user.get("accent") or "blue",
+            "banner": user.get("banner") or "grid", "title": user.get("title") or "",
+        },
+        "books": user["books"], "xp": user["xp"], "streak": user["streak"],
+        "streakDay": user["streak_day"], "activeDays": active_days,
+        "superUntil": user["super_until"], "progress": progress_dict(conn, uid),
+        "achievements": achievements, "inventory": inventory, "equipped": equipped,
+        "stats": stats_dict(conn, uid), "rank": {
+            "points": int(user.get("skill_points") or 0),
+            "id": user.get("skill_rank") or "explorer",
+            "history": rank_payload(conn, user)["history"],
+            "calibration": rank_payload(conn, user)["calibration"],
+        },
+        "missions": missions,
+        "onboarded": onboarding_dict(conn, uid)["completed"],
+        "onboarding": onboarding_dict(conn, uid),
+        "createdAt": user["created_at"],
+    }
+
+
+def merge_snapshot(conn, user: dict[str, Any], snap: dict[str, Any]) -> None:
+    uid = user["id"]
+    if not isinstance(snap, dict):
+        raise HTTPException(400, "Invalid snapshot")
+    profile = snap.get("profile") or {}
+    conn.execute(
+        "UPDATE users SET pfp = COALESCE(?, pfp), pfp_color = COALESCE(?, pfp_color), "
+        "bio = COALESCE(?, bio), is_public = COALESCE(?, is_public), "
+        "accent = COALESCE(?, accent), banner = COALESCE(?, banner), title = COALESCE(?, title) WHERE id = ?",
+        (profile.get("pfp"), profile.get("pfpColor"), profile.get("bio"),
+         None if profile.get("public") is None else int(bool(profile["public"])),
+         profile.get("accent"), profile.get("banner"), profile.get("title"), uid),
+    )
+    conn.execute(
+        "UPDATE users SET books = MAX(books, ?), xp = MAX(xp, ?), streak = MAX(streak, ?), "
+        "super_until = MAX(super_until, ?) WHERE id = ?",
+        (int(snap.get("books") or 0), int(snap.get("xp") or 0),
+         int(snap.get("streak") or 0), int(snap.get("superUntil") or 0), uid),
+    )
+    for lid, p in (snap.get("progress") or {}).items():
+        if lid not in LESSON_INDEX:
+            continue
+        conn.execute(
+            "INSERT INTO lesson_progress (user_id, lesson_id, language, status, best_score, no_hints, attempts, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, lesson_id) DO UPDATE SET "
+            "best_score = MAX(best_score, excluded.best_score), "
+            "no_hints = MAX(no_hints, excluded.no_hints), attempts = MAX(attempts, excluded.attempts), "
+            "status = CASE WHEN status = 'challenged' OR excluded.status = 'challenged' THEN 'challenged' "
+            "WHEN status = 'completed' OR excluded.status = 'completed' THEN 'completed' ELSE 'in_progress' END, "
+            "updated_at = MAX(updated_at, excluded.updated_at)",
+            (uid, lid, p.get("language") or LESSON_INDEX[lid].language, p.get("status") or "in_progress",
+             int(p.get("best_score") or 0), int(p.get("no_hints") or 0), int(p.get("attempts") or 0),
+             int(p.get("updated_at") or now())),
+        )
+    for aid, ts in (snap.get("achievements") or {}).items():
+        if aid in ach.ACHIEVEMENT_INDEX:
+            conn.execute("INSERT OR IGNORE INTO achievements (user_id, achievement_id, earned_at) VALUES (?, ?, ?)",
+                         (uid, aid, int(ts or now())))
+    for item in snap.get("inventory") or []:
+        if item in shop.ITEM_INDEX:
+            conn.execute("INSERT OR IGNORE INTO inventory (user_id, item_id, owned_at) VALUES (?, ?, ?)",
+                         (uid, item, now()))
+    for slot, item in (snap.get("equipped") or {}).items():
+        if slot in shop.SLOTS and item in shop.ITEM_INDEX:
+            conn.execute("INSERT INTO equipped (user_id, slot, item_id) VALUES (?, ?, ?) "
+                         "ON CONFLICT(user_id, slot) DO UPDATE SET item_id = excluded.item_id", (uid, slot, item))
+    for key, value in (snap.get("stats") or {}).items():
+        if key.startswith("_active_day_"):
+            continue
+        conn.execute("INSERT INTO stats (user_id, key, value) VALUES (?, ?, ?) "
+                     "ON CONFLICT(user_id, key) DO UPDATE SET value = MAX(value, excluded.value)",
+                     (uid, key, int(value or 0)))
+    rank = snap.get("rank") or {}
+    points = int(rank.get("points") or 0)
+    if points:
+        conn.execute("UPDATE users SET skill_points = MAX(skill_points, ?) WHERE id = ?", (points, uid))
+        fresh = conn.execute("SELECT skill_points FROM users WHERE id = ?", (uid,)).fetchone()
+        conn.execute("UPDATE users SET skill_rank = ? WHERE id = ?",
+                     (rank_defs.rank_for(int(fresh["skill_points"]))["id"], uid))
+    for period, entry in (snap.get("missions") or {}).items():
+        for mid, ts in (entry.get("claimed") or {}).items():
+            if mid in mission_defs.MISSION_INDEX:
+                conn.execute("INSERT OR IGNORE INTO mission_claims (user_id, mission_id, period, claimed_at) "
+                             "VALUES (?, ?, ?, ?)", (uid, mid, period, int(ts or now())))
+    for day in snap.get("activeDays") or []:
+        conn.execute("INSERT OR IGNORE INTO stats (user_id, key, value) VALUES (?, ?, 1)",
+                     (uid, "_active_day_" + str(day)))
+    ob = snap.get("onboarding") or {}
+    if ob.get("completed") or snap.get("onboarded"):
+        conn.execute(
+            "INSERT INTO onboarding (user_id, goal, experience, languages, hours, motivation, completed_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET "
+            "goal = COALESCE(NULLIF(excluded.goal, ''), goal), "
+            "experience = COALESCE(NULLIF(excluded.experience, ''), experience), "
+            "languages = COALESCE(NULLIF(excluded.languages, ''), languages), "
+            "hours = COALESCE(NULLIF(excluded.hours, ''), hours), "
+            "motivation = COALESCE(NULLIF(excluded.motivation, ''), motivation), "
+            "completed_at = MAX(completed_at, excluded.completed_at)",
+            (uid, ob.get("goal", ""), ob.get("experience", ""),
+             ",".join(ob.get("languages") or []), ob.get("hours", ""), ob.get("motivation", ""), now()),
+        )
+
+
 def grant_achievement(conn, user_id: int, achievement_id: str) -> bool:
     if achievement_id not in ach.ACHIEVEMENT_INDEX:
         return False
@@ -162,7 +551,7 @@ def user_stats(conn, user_id: int) -> dict[str, int]:
     s.setdefault("books_spent", 0)
 
     progress = conn.execute(
-        "SELECT lesson_id, language, status, best_score FROM lesson_progress WHERE user_id = ?",
+        "SELECT lesson_id, language, status, best_score, no_hints FROM lesson_progress WHERE user_id = ?",
         (user_id,),
     ).fetchall()
     completed = [p for p in progress if p["status"] == "completed"]
@@ -212,10 +601,34 @@ def user_stats(conn, user_id: int) -> dict[str, int]:
     s["friends"] = friends
     s["followers"] = followers
     s["following"] = following
-    s["cosmetics_owned"] = conn.execute(
-        "SELECT COUNT(*) c FROM inventory WHERE user_id = ?", (user_id,)
+    owned_rows = conn.execute(
+        "SELECT item_id FROM inventory WHERE user_id = ?", (user_id,)
+    ).fetchall()
+    s["cosmetics_owned"] = sum(
+        1 for row in owned_rows
+        if shop.ITEM_INDEX.get(row["item_id"]) and shop.ITEM_INDEX[row["item_id"]].price > 0
+    )
+    user_row = conn.execute("SELECT streak, skill_points, is_public FROM users WHERE id = ?", (user_id,)).fetchone()
+    s["streak"] = user_row["streak"]
+    s["rank_points"] = user_row["skill_points"]
+    s["is_public"] = user_row["is_public"]
+    s["missions_claimed"] = s.get("missions_claimed", 0)
+    s["mission_days"] = conn.execute(
+        "SELECT COUNT(*) c FROM mission_days WHERE user_id = ?", (user_id,)
     ).fetchone()["c"]
-    s["streak"] = conn.execute("SELECT streak FROM users WHERE id = ?", (user_id,)).fetchone()["streak"]
+    s["mission_weeks"] = conn.execute(
+        "SELECT COUNT(*) c FROM mission_weeks WHERE user_id = ?", (user_id,)
+    ).fetchone()["c"]
+    studio = [
+        p for p in progress
+        if p["lesson_id"].startswith("studio-") and p["status"] in ("completed", "challenged")
+    ]
+    s["studio_builds"] = len(studio)
+    s["studio_langs"] = len({p["language"] for p in studio})
+    s["studio_nohint"] = sum(1 for p in studio if p["no_hints"])
+    s["preview_runs"] = s.get("preview_runs", 0)
+    s["mistakes_fixed"] = s.get("mistakes_fixed", 0)
+    s["lines_passed"] = s.get("lines_passed", 0)
     s["_per_lang"] = per_lang
     s["_aces_per_lang"] = aces_per_lang
     s["_chal_per_lang"] = chal_per_lang
@@ -322,15 +735,31 @@ def public_user(conn, user: dict[str, Any], viewer_id: int | None = None) -> dic
     earned = conn.execute("SELECT COUNT(*) c FROM achievements WHERE user_id = ?", (user["id"],)).fetchone()["c"]
     online = (now() - user["last_seen"]) <= ONLINE_WINDOW_SECONDS
     is_self = viewer_id == user["id"]
+    active_days = [
+        r["key"].replace("_active_day_", "")
+        for r in conn.execute(
+            "SELECT key FROM stats WHERE user_id = ? AND key LIKE '_active_day_%'", (user["id"],)
+        ).fetchall()
+    ]
+    try:
+        settings = json.loads(user.get("settings") or "{}")
+    except (TypeError, ValueError):
+        settings = {}
+    rank = rank_payload(conn, user)
+    mission_counts = missions_payload(conn, user)["counts"] if is_self else {}
+    onboarding = onboarding_dict(conn, user["id"])
     return {
         "id": user["id"],
         "username": user["username"],
+        "email": user.get("email", "") if is_self else "",
         "pfp": user["pfp"],
         "pfpColor": user["pfp_color"],
         "bio": user["bio"] if (is_self or user["is_public"]) else "",
         "books": user["books"] if is_self else None,
         "xp": user["xp"],
         "streak": user["streak"],
+        "activeDays": active_days,
+        "streakDay": user.get("streak_day") or "",
         "achievements": earned,
         "online": online,
         "public": bool(user["is_public"]),
@@ -338,6 +767,23 @@ def public_user(conn, user: dict[str, Any], viewer_id: int | None = None) -> dic
         "superActive": user["super_until"] > now(),
         "equipped": equipped,
         "joined": user["created_at"],
+        "rank": rank,
+        "rankId": rank["rank"]["id"],
+        "rankPoints": rank["points"],
+        "accent": user.get("accent") or "blue",
+        "banner": user.get("banner") or "grid",
+        "title": user.get("title") or "",
+        "settings": settings,
+        "missions": mission_counts,
+        "onboarded": onboarding.get("completed", False),
+        "onboarding": onboarding,
+        "hasPassword": True,
+        "legacy": False,
+        "inventory": [
+            r["item_id"] for r in conn.execute(
+                "SELECT item_id FROM inventory WHERE user_id = ?", (user["id"],)
+            ).fetchall()
+        ] if is_self else [],
     }
 
 
@@ -496,13 +942,16 @@ def submit(body: SubmitIn, user: dict = Depends(current_user)):
             "SELECT status, best_score, attempts FROM lesson_progress WHERE user_id = ? AND lesson_id = ?",
             (user["id"], lesson.id),
         ).fetchone()
+        first_pass = report["passed"] and (not prev or prev["status"] not in ("completed", "challenged"))
         best = max(report["score"], prev["best_score"] if prev else 0)
         no_hints = 0 if body.hints_used else (1 if report["passed"] else 0)
         attempts = (prev["attempts"] if prev else 0) + 1
         conn.execute(
             "INSERT INTO lesson_progress (user_id, lesson_id, language, status, best_score, no_hints, attempts, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, lesson_id) DO UPDATE SET "
-            "status = excluded.status, best_score = excluded.best_score, "
+            "status = CASE WHEN status = 'challenged' THEN 'challenged' "
+            "WHEN status = 'completed' OR excluded.status = 'completed' THEN 'completed' "
+            "ELSE 'in_progress' END, best_score = MAX(best_score, excluded.best_score), "
             "no_hints = MAX(no_hints, excluded.no_hints), "
             "attempts = attempts + 1, updated_at = excluded.updated_at",
             (user["id"], lesson.id, lesson.language, status, best, no_hints, attempts, now()),
@@ -519,22 +968,29 @@ def submit(body: SubmitIn, user: dict = Depends(current_user)):
         elif hour < 7:
             bump_stat(conn, user["id"], "morning_sessions", 1)
 
-        if report["passed"] and (not prev or prev["status"] != "completed"):
+        if first_pass:
             gained_books = 20 + lesson.minutes
             gained_xp = 50 + lesson.minutes * 5
             add_books(conn, user["id"], gained_books)
             conn.execute("UPDATE users SET xp = xp + ? WHERE id = ?", (gained_xp, user["id"]))
             bump_stat(conn, user["id"], "xp", gained_xp)
             bump_stat(conn, user["id"], "lessons_completed", 1)
+            bump_stat(conn, user["id"], "lines_passed", len([l for l in body.code.splitlines() if l.strip()]))
             if report["score"] >= 100:
                 bump_stat(conn, user["id"], "perfect_scores", 1)
             rewards["books"] = gained_books
             rewards["xp"] = gained_xp
             log_activity(conn, user["id"], "lesson", f"completed {lesson.title}")
+        elif report["passed"]:
+            rewards["repeated"] = True
 
+        rank_result = award_rank(conn, user, lesson, report, body.hints_used, attempts, False, first_pass)
         rewards["newAchievements"] = evaluate_achievements(conn, user["id"])
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        rank = rank_payload(conn, dict(fresh))
+        missions = missions_payload(conn, dict(fresh))
 
-    return {**report, "rewards": rewards}
+    return {**report, "rewards": rewards, "rank": rank, "missions": missions}
 
 
 @app.post("/api/analyze")
@@ -572,16 +1028,20 @@ def challenge(body: SubmitIn, user: dict = Depends(current_user)):
     with db() as conn:
         touch(user["id"])
         prev = conn.execute(
-            "SELECT status FROM lesson_progress WHERE user_id = ? AND lesson_id = ?",
+            "SELECT status, best_score, no_hints, attempts FROM lesson_progress WHERE user_id = ? AND lesson_id = ?",
             (user["id"], lesson.id),
         ).fetchone()
         already_paid = bool(prev and prev["status"] == "challenged")
+        attempts = (prev["attempts"] if prev else 0) + 1
+        no_hints = (prev["no_hints"] if prev else 0) or (1 if report["passed"] and not body.hints_used else 0)
         if report["passed"] and valid:
             conn.execute(
-                "INSERT INTO lesson_progress (user_id, lesson_id, language, status, best_score, updated_at) "
-                "VALUES (?, ?, ?, 'challenged', ?, ?) ON CONFLICT(user_id, lesson_id) DO UPDATE SET "
-                "status = 'challenged', best_score = MAX(best_score, excluded.best_score), updated_at = excluded.updated_at",
-                (user["id"], lesson.id, lesson.language, report["score"], now()),
+                "INSERT INTO lesson_progress (user_id, lesson_id, language, status, best_score, no_hints, attempts, updated_at) "
+                "VALUES (?, ?, ?, 'challenged', ?, ?, ?, ?) ON CONFLICT(user_id, lesson_id) DO UPDATE SET "
+                "status = 'challenged', best_score = MAX(best_score, excluded.best_score), "
+                "no_hints = MAX(no_hints, excluded.no_hints), attempts = MAX(attempts, excluded.attempts), "
+                "updated_at = excluded.updated_at",
+                (user["id"], lesson.id, lesson.language, report["score"], no_hints, attempts, now()),
             )
             if already_paid:
                 rewards["repeated"] = True
@@ -592,11 +1052,20 @@ def challenge(body: SubmitIn, user: dict = Depends(current_user)):
                 conn.execute("UPDATE users SET xp = xp + 120 WHERE id = ?", (user["id"],))
                 bump_stat(conn, user["id"], "xp", 120)
                 bump_stat(conn, user["id"], "challenges_completed", 1)
+                bump_stat(conn, user["id"], "lines_passed", len([l for l in body.code.splitlines() if l.strip()]))
                 log_activity(conn, user["id"], "challenge", f"beat the challenge for {lesson.title}")
+            first_pass = not already_paid
         elif report["passed"] and not valid:
             rewards["needsChange"] = True
+            first_pass = False
+        else:
+            first_pass = False
+        award_rank(conn, user, lesson, report, body.hints_used, attempts, True, first_pass)
         rewards["newAchievements"] = evaluate_achievements(conn, user["id"])
-    return {**report, "rewards": rewards}
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        rank = rank_payload(conn, dict(fresh))
+        missions = missions_payload(conn, dict(fresh))
+    return {**report, "rewards": rewards, "rank": rank, "missions": missions}
 
 
 @app.post("/api/quiz")
@@ -777,6 +1246,12 @@ def update_profile(body: ProfileIn, user: dict = Depends(current_user)):
     with db() as conn:
         fields, values = [], []
         if body.pfp is not None:
+            item = shop.ITEM_INDEX.get(body.pfp)
+            owned = conn.execute(
+                "SELECT 1 FROM inventory WHERE user_id = ? AND item_id = ?", (user["id"], body.pfp)
+            ).fetchone()
+            if item and item.price > 0 and not owned:
+                raise HTTPException(403, "You do not own that avatar.")
             fields.append("pfp = ?"); values.append(body.pfp)
         if body.pfp_color is not None:
             fields.append("pfp_color = ?"); values.append(body.pfp_color)
@@ -784,6 +1259,12 @@ def update_profile(body: ProfileIn, user: dict = Depends(current_user)):
             fields.append("bio = ?"); values.append(body.bio[:280])
         if body.is_public is not None:
             fields.append("is_public = ?"); values.append(1 if body.is_public else 0)
+        if body.accent is not None:
+            fields.append("accent = ?"); values.append(body.accent[:24])
+        if body.banner is not None:
+            fields.append("banner = ?"); values.append(body.banner[:32])
+        if body.title is not None:
+            fields.append("title = ?"); values.append(body.title[:40])
         if fields:
             values.append(user["id"])
             conn.execute(f"UPDATE users SET {', '.join(fields)} WHERE id = ?", values)
@@ -814,6 +1295,10 @@ def change_username(body: dict, user: dict = Depends(current_user)):
 @app.post("/api/onboarding")
 def onboarding(body: OnboardingIn, user: dict = Depends(current_user)):
     with db() as conn:
+        existing = conn.execute(
+            "SELECT completed_at FROM onboarding WHERE user_id = ?", (user["id"],)
+        ).fetchone()
+        first_time = not existing or not existing["completed_at"]
         conn.execute(
             "INSERT INTO onboarding (user_id, goal, experience, languages, hours, motivation, completed_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET goal = excluded.goal, "
@@ -821,11 +1306,20 @@ def onboarding(body: OnboardingIn, user: dict = Depends(current_user)):
             "motivation = excluded.motivation, completed_at = excluded.completed_at",
             (user["id"], body.goal, body.experience, ",".join(body.languages), body.hours, body.motivation, now()),
         )
-        add_books(conn, user["id"], 50)
-        conn.execute("UPDATE users SET xp = xp + 30 WHERE id = ?", (user["id"],))
-        bump_stat(conn, user["id"], "xp", 30)
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        if int(fresh["skill_points"] or 0) == 0 and not fresh["calibration"]:
+            points = 450 if body.experience == "professional" else 150 if body.experience == "some" else 0
+            conn.execute("UPDATE users SET skill_points = ?, skill_rank = ? WHERE id = ?",
+                         (points, rank_defs.rank_for(points)["id"], user["id"]))
+        if first_time:
+            add_books(conn, user["id"], 50)
+            conn.execute("UPDATE users SET xp = xp + 30 WHERE id = ?", (user["id"],))
+            bump_stat(conn, user["id"], "xp", 30)
         newly = evaluate_achievements(conn, user["id"])
-    return {"ok": True, "books": 50, "newAchievements": newly}
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        me = public_user(conn, dict(fresh), user["id"])
+    return {"ok": True, "books": 50 if first_time else 0, "newAchievements": newly,
+            "rank": me["rank"], "me": me}
 
 
 @app.get("/api/onboarding")
@@ -838,6 +1332,132 @@ def get_onboarding(user: dict = Depends(current_user)):
     data["languages"] = [l for l in data["languages"].split(",") if l]
     data["completed"] = data["completed_at"] > 0
     return data
+
+
+@app.post("/api/auth/password")
+def change_password(body: PasswordIn, user: dict = Depends(current_user)):
+    if not verify_password(body.current, user["password_hash"]):
+        raise HTTPException(401, "Current password is incorrect.")
+    with db() as conn:
+        conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(body.next), user["id"]))
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------- rank / missions
+@app.get("/api/rank")
+def get_rank(user: dict = Depends(current_user)):
+    with db() as conn:
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return {**rank_payload(conn, dict(fresh)), "me": public_user(conn, dict(fresh), user["id"])}
+
+
+@app.post("/api/rank/calibrate")
+def calibrate_rank(body: CalibrateIn, user: dict = Depends(current_user)):
+    passed = max(0, min(3, body.passed))
+    base = 450 if body.experience == "professional" else 150 if body.experience == "some" else 0
+    points = base + passed * 50 + (50 if passed == 3 else 0)
+    with db() as conn:
+        conn.execute(
+            "UPDATE users SET skill_points = MAX(skill_points, ?), skill_rank = ?, calibration = ? WHERE id = ?",
+            (points, rank_defs.rank_for(points)["id"], json.dumps({"passed": passed, "total": 3, "experience": body.experience}), user["id"]),
+        )
+        newly = evaluate_achievements(conn, user["id"])
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return {"rank": rank_payload(conn, dict(fresh)), "newAchievements": newly,
+                "me": public_user(conn, dict(fresh), user["id"])}
+
+
+@app.get("/api/missions")
+def get_missions(user: dict = Depends(current_user)):
+    with db() as conn:
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return missions_payload(conn, dict(fresh))
+
+
+@app.post("/api/missions/claim")
+def claim_mission(body: MissionClaimIn, user: dict = Depends(current_user)):
+    with db() as conn:
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        current = dict(fresh)
+        payload = missions_payload(conn, current)
+        mission = next((m for m in payload["missions"] if m["id"] == body.id), None)
+        if not mission:
+            raise HTTPException(404, "That mission is not active.")
+        if mission["claimed"]:
+            raise HTTPException(409, "Mission already claimed.")
+        if mission["progress"] < mission["target"]:
+            raise HTTPException(400, "Mission is not complete yet.")
+        period = mission["period"]
+        conn.execute(
+            "INSERT OR IGNORE INTO mission_claims (user_id, mission_id, period, claimed_at) VALUES (?, ?, ?, ?)",
+            (user["id"], mission["id"], period, now()),
+        )
+        add_books(conn, user["id"], mission["books"])
+        conn.execute("UPDATE users SET xp = xp + ? WHERE id = ?", (mission["xp"], user["id"]))
+        bump_stat(conn, user["id"], "xp", mission["xp"])
+        bump_stat(conn, user["id"], "missions_claimed", 1)
+        conn.execute("INSERT OR IGNORE INTO mission_days (user_id, day) VALUES (?, ?)",
+                     (user["id"], time.strftime("%Y-%m-%d", time.gmtime())))
+        if mission["cadence"] == "weekly":
+            weekly = [m for m in missions_payload(conn, current)["missions"] if m["cadence"] == "weekly"]
+            if weekly and all(m["claimed"] for m in weekly):
+                conn.execute("INSERT OR IGNORE INTO mission_weeks (user_id, week) VALUES (?, ?)",
+                             (user["id"], time.strftime("%G-W%V", time.gmtime())))
+        log_activity(conn, user["id"], "mission", f"claimed {mission['title']}")
+        newly = evaluate_achievements(conn, user["id"])
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return {"claimed": True, "books": mission["books"], "xp": mission["xp"],
+                "newAchievements": newly, "missions": missions_payload(conn, dict(fresh)),
+                "me": public_user(conn, dict(fresh), user["id"])}
+
+
+@app.post("/api/events")
+def track_event(body: EventIn, user: dict = Depends(current_user)):
+    amount = max(0, body.amount)
+    kind = body.kind
+    if kind not in ("preview_run", "mistake_fixed", "line_passed", "challenge_win", "lesson_minutes"):
+        raise HTTPException(400, "Unknown event kind.")
+    with db() as conn:
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        current = dict(fresh)
+        if kind == "preview_run":
+            bump_stat(conn, user["id"], "preview_runs", amount)
+            for cadence in mission_defs.CADENCES:
+                bump_counter(conn, user["id"], period_key(cadence), "preview_runs", amount)
+        elif kind == "mistake_fixed":
+            bump_stat(conn, user["id"], "mistakes_fixed", amount)
+            for cadence in mission_defs.CADENCES:
+                bump_counter(conn, user["id"], period_key(cadence), "mistakes_fixed", amount)
+        elif kind == "line_passed":
+            bump_stat(conn, user["id"], "lines_passed", amount)
+            for cadence in mission_defs.CADENCES:
+                bump_counter(conn, user["id"], period_key(cadence), "lines_passed", amount)
+        elif kind == "challenge_win":
+            bump_counter(conn, user["id"], period_key("daily"), "challenges_today", amount)
+        elif kind == "lesson_minutes":
+            bump_counter(conn, user["id"], period_key("weekly"), "minutes_week", amount)
+        newly = evaluate_achievements(conn, user["id"])
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return {"ok": True, "newAchievements": newly,
+                "missions": missions_payload(conn, dict(fresh)),
+                "me": public_user(conn, dict(fresh), user["id"])}
+
+
+# --------------------------------------------------------------------- sync
+@app.get("/api/sync/export")
+def export_sync(user: dict = Depends(current_user)):
+    with db() as conn:
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return {"snapshot": snapshot_for_user(conn, dict(fresh))}
+
+
+@app.post("/api/sync")
+def sync_in(body: SyncIn, user: dict = Depends(current_user)):
+    with db() as conn:
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        merge_snapshot(conn, dict(fresh), body.snapshot)
+        fresh = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        return {"me": public_user(conn, dict(fresh), user["id"])}
 
 
 # --------------------------------------------------------------------- social
@@ -950,7 +1570,7 @@ def leaderboard(user: dict = Depends(current_user)):
         out = []
         for i, row in enumerate(rows, start=1):
             data = public_user(conn, dict(row), user["id"])
-            data["rank"] = i
+            data["position"] = i
             data["achievements"] = row["ach_count"]
             out.append(data)
     return {"leaders": out}
@@ -968,8 +1588,8 @@ def feed(user: dict = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "achievements": ach.TOTAL_ACHIEVEMENTS, "languages": len(LANGUAGES),
-            "lessons": len(LESSON_INDEX)}
+    return {"status": "ok", "version": 2, "achievements": ach.TOTAL_ACHIEVEMENTS,
+            "languages": len(LANGUAGES), "lessons": len(LESSON_INDEX)}
 
 
 # --------------------------------------------------------------------- frontend

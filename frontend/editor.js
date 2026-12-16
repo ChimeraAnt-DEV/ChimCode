@@ -70,7 +70,10 @@
       this.hintBar = el("div", "ghost-hint-bar hidden");
       this.container.appendChild(this.hintBar);
 
-      this.setPlaceholder(this.opts.starter || "");
+      // The starter is real, editable code. Learners should be able to read
+      // and change the scaffold, not retype it from an empty file.
+      this.area.value = this.opts.starter || "";
+      this.setPlaceholder("");
       this.onInput();
     }
 
